@@ -8,6 +8,7 @@ import { stripComments } from './lib/comment-file.js';
 import { closingInstant, formatClosing, formatStamp, isOpen } from './lib/dates.js';
 import { newCode, newEditorId, linkFor, cleanName } from './lib/links.js';
 import { safeStorage } from './lib/safe-storage.js';
+import { NEW_BOOK, nextChoice, chosenTitle } from './lib/book-choice.js';
 import { buildThreads } from './lib/threads.js';
 import { excerpt } from './lib/excerpt.js';
 import { h } from './ui/dom.js';
@@ -125,8 +126,8 @@ async function showManager(user) {
 
   // Putting out.
   let chosen = [];
-  const bookSelect = h('select', { 'aria-label': 'Book', onchange: () => { newBook.hidden = bookSelect.value !== ''; } });
-  const newBook = h('input', { placeholder: 'New book title', 'aria-label': 'New book title' });
+  const bookSelect = h('select', { 'aria-label': 'Book', onchange: () => { newBook.hidden = bookSelect.value !== NEW_BOOK; } });
+  const newBook = h('input', { placeholder: 'New book title', 'aria-label': 'New book title', hidden: true });
   const closes = h('input', { type: 'date', value: day(new Date(Date.now() + 7 * 86400000)), 'aria-label': 'Close on' });
   const offered = h('ul', { class: 'rows', hidden: true });
   const choose = async event => {
@@ -157,7 +158,7 @@ async function showManager(user) {
         if (!picked.length) throw new Error('Tick at least one file.');
         const numbers = picked.map(c => Number(c.number.value));
         if (new Set(numbers).size !== numbers.length) throw new Error('Two ticked files have the same chapter number.');
-        const bookTitle = bookSelect.value || newBook.value;
+        const bookTitle = chosenTitle(bookSelect.value, newBook.value);
         const closesAt = closingInstant(closes.value);
         for (const c of picked) {
           const input = { bookTitle, closesAt, fileName: c.file.name, source: c.file.text, title: c.title.value, number: c.number.value === '' ? NaN : Number(c.number.value) };
@@ -184,9 +185,13 @@ async function showManager(user) {
   async function drawChapters() {
     const books = await store.listBooks();
     const current = bookSelect.value;
-    bookSelect.replaceChildren(...books.map(b => h('option', { value: b.title }, b.title)), h('option', { value: '' }, 'New book…'));
-    bookSelect.value = books.some(b => b.title === current) ? current : books[0]?.title ?? '';
-    newBook.hidden = bookSelect.value !== '';
+    bookSelect.replaceChildren(
+      h('option', { value: '' }, 'Choose a book…'),
+      ...books.map(b => h('option', { value: b.title }, b.title)),
+      h('option', { value: NEW_BOOK }, 'New book…'),
+    );
+    bookSelect.value = nextChoice(current, newBook.value, books.map(b => b.title));
+    newBook.hidden = bookSelect.value !== NEW_BOOK;
 
     const sections = await Promise.all(books.map(async book => {
       const chapters = await store.listChapters(book.id, { all: true });

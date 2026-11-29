@@ -3,6 +3,7 @@ import { startFirebase } from './firebase.js';
 import { createStore } from './store.js';
 import { codeFromHash } from './lib/links.js';
 import { safeStorage } from './lib/safe-storage.js';
+import { joinAsEditor } from './lib/session.js';
 import { formatClosing, isOpen } from './lib/dates.js';
 import { buildThreads } from './lib/threads.js';
 import { draftKey, saveDraft, loadDraft, clearDraft } from './lib/drafts.js';
@@ -46,8 +47,13 @@ async function start() {
   const { auth, db, fs, authFns } = await startFirebase('editor');
   store = createStore(db, fs);
   await auth.authStateReady();
-  if (!auth.currentUser) await authFns.signInAnonymously(auth);
-  me = { ...(await store.join(auth.currentUser.uid, code)), uid: auth.currentUser.uid, code };
+  const joined = await joinAsEditor({
+    auth,
+    signInAnonymously: () => authFns.signInAnonymously(auth),
+    signOut: () => authFns.signOut(auth),
+    join: uid => store.join(uid, code),
+  });
+  me = { ...joined, uid: auth.currentUser.uid, code };
   storage.set('editor.code', code);
   who.textContent = me.displayName;
   addEventListener('popstate', route);
