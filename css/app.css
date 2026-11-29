@@ -1,0 +1,48 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+body { font-family: system-ui, -apple-system, sans-serif; background: #f1efea; color: #222; line-height: 1.45; }
+header { background: #2f3b4a; color: #fff; padding: 12px 18px; display: flex; justify-content: space-between; gap: 12px; }
+main { max-width: 1040px; margin: 0 auto; padding: 18px; }
+h2 { font-size: 1.1rem; margin: 18px 0 6px; }
+h3 { font-size: 1rem; margin: 22px 0 6px; }
+.notice { background: #fff; border: 1px solid #ccc8be; border-radius: 10px; padding: 22px; display: grid; gap: 14px; justify-items: start; }
+.quiet { color: #6d6d6d; font-size: .9rem; }
+.open { color: #1c7a3d; font-size: .9rem; }
+.warning { color: #9a4a00; font-size: .9rem; min-height: 1.2em; }
+.button { font: inherit; font-size: .9rem; border: 1px solid #2f6fb0; color: #2f6fb0; background: #fff; border-radius: 6px; padding: 7px 14px; cursor: pointer; }
+.button.fill { background: #2f6fb0; color: #fff; }
+.button:disabled { opacity: .5; cursor: default; }
+.link { font: inherit; font-size: .85rem; border: 0; background: none; color: #2f6fb0; cursor: pointer; padding: 6px 10px 6px 0; }
+ul.chapters, ul.rows { list-style: none; background: #fff; border: 1px solid #ccc8be; border-radius: 10px; }
+ul.chapters li, ul.rows li { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid #eee; }
+ul li:last-child { border-bottom: 0; }
+.name { flex: 1 1 200px; }
+.chapter-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+.split { display: flex; gap: 18px; align-items: flex-start; }
+.text { flex: 1; min-width: 0; background: #fff; border: 1px solid #ccc8be; border-radius: 10px; padding: 26px 30px; font-family: Georgia, "Times New Roman", serif; font-size: 1.08rem; line-height: 1.75; overflow-wrap: break-word; }
+.text.commentable { cursor: text; }
+.text p, .text h2, .text h3, .text h4, .text h5, .text h6 { margin: 0 0 14px; }
+.text hr { border: 0; text-align: center; margin: 18px 0; }
+.text hr::after { content: "* * *"; color: #888; }
+.mark { font: 600 .75rem system-ui, sans-serif; vertical-align: super; background: #ffd75e; border: 0; border-radius: 4px; padding: 1px 6px; margin-left: 1px; cursor: pointer; user-select: none; -webkit-user-select: none; }
+.mark.active { background: #f0a500; }
+.caret { display: inline-block; width: 3px; height: 1.15em; background: #2f6fb0; vertical-align: text-bottom; margin: 0 1px; }
+aside { flex: 0 0 310px; position: sticky; top: 10px; max-height: calc(100vh - 20px); overflow: auto; }
+.card, .composer { background: #fff; border: 1px solid #ddd8cc; border-left: 4px solid #ffc933; border-radius: 6px; padding: 12px; margin-bottom: 10px; font-size: .92rem; }
+.card.active { border-color: #f0a500; box-shadow: 0 0 0 2px #ffd75e; }
+.who { font-size: .76rem; color: #6d6d6d; margin-bottom: 3px; }
+.body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.reply { border-left: 3px solid #cfd8e3; padding-left: 10px; margin-top: 10px; }
+.composer { display: grid; gap: 8px; border-left-color: #2f6fb0; }
+textarea, input, select { font: inherit; font-size: 16px; border: 1px solid #bbb; border-radius: 6px; padding: 8px; width: 100%; background: #fff; color: inherit; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.spotbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: 16px; background: #2f3b4a; color: #fff; border-radius: 10px; padding: 10px 14px; display: flex; gap: 16px; align-items: center; box-shadow: 0 4px 16px rgb(0 0 0 / .3); white-space: nowrap; }
+.show-comments, .close-side { display: none; }
+@media (max-width: 760px) {
+  main { padding: 10px; padding-bottom: 90px; }
+  .split { display: block; }
+  .text { padding: 18px 16px; }
+  .show-comments, .close-side { display: inline-block; }
+  aside { display: none; position: fixed; left: 0; right: 0; bottom: 0; top: auto; max-height: 65vh; background: #f8f6f1; border-top: 2px solid #ccc8be; padding: 8px 12px 20px; z-index: 2; }
+  aside.shown { display: block; }
+}
