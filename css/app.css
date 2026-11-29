@@ -60,3 +60,12 @@ input.date { width: auto; }
 .rows li > input:not([type="checkbox"]):not(.short) { flex: 2 1 220px; width: auto; }
 .log { list-style: none; font-size: .92rem; }
 .log li { background: #fffbe8; border: 1px solid #ecdfa9; border-radius: 6px; padding: 7px 12px; margin-bottom: 6px; }
+/* Popups and the manager's comment view */
+.popups { position: fixed; left: 50%; transform: translateX(-50%); bottom: 18px; z-index: 5; display: grid; gap: 8px; width: min(440px, calc(100vw - 24px)); }
+.popup { background: #1f5e34; color: #fff; border-radius: 10px; padding: 11px 14px; display: flex; gap: 12px; justify-content: space-between; align-items: center; box-shadow: 0 4px 16px rgb(0 0 0 / .3); }
+.popup.bad { background: #8a3b00; }
+.popup button { font: 600 1.2rem system-ui, sans-serif; background: none; border: 0; color: inherit; cursor: pointer; padding: 0 4px; }
+.badge { background: #dff2e4; color: #14602c; border: 1px solid #a8d8b6; border-radius: 999px; padding: 2px 10px; font-size: .82rem; font-weight: 600; }
+.comments-panel { flex: 1 0 100%; background: #f8f6f1; border-radius: 8px; padding: 10px; }
+.comments-panel .card:last-child { margin-bottom: 0; }
+.context { font-family: Georgia, "Times New Roman", serif; font-style: italic; color: #555; margin-bottom: 6px; }

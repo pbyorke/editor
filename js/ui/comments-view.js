@@ -2,7 +2,8 @@
 import { formatStamp } from '../lib/dates.js';
 import { h } from './dom.js';
 
-export function renderComments(el, { threads, editorId, open, active, onReply, onEdit, onDelete }) {
+/** context, if given, says which words each comment follows. */
+export function renderComments(el, { threads, editorId, open, active, onReply, onEdit, onDelete, context }) {
   if (!threads.length) {
     el.replaceChildren(h('p', { class: 'quiet' }, open ? 'No comments yet. Choose a spot in the text to add one.' : 'No comments.'));
     return;
@@ -15,7 +16,8 @@ export function renderComments(el, { threads, editorId, open, active, onReply, o
       ? h('div', {}, link('Change', () => onEdit(c)), link('Delete', () => onDelete(c)))
       : null,
   ];
-  el.replaceChildren(...threads.map(t => h('div', { class: t.number === active ? 'card active' : 'card', id: `thread-${t.number}` },
+  el.replaceChildren(...threads.map(t => h('div', { class: t.number === active ? 'card active' : 'card', id: context ? undefined : `thread-${t.number}` },
+    context ? h('div', { class: 'context' }, context(t)) : null,
     entry(t.root, t.number),
     t.replies.map(r => h('div', { class: 'reply' }, entry(r))),
     open ? link('Reply', () => onReply(t)) : null,

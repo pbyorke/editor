@@ -8,7 +8,11 @@ import { stripComments } from './lib/comment-file.js';
 import { closingInstant, formatClosing, formatStamp, isOpen } from './lib/dates.js';
 import { newCode, newEditorId, linkFor, cleanName } from './lib/links.js';
 import { safeStorage } from './lib/safe-storage.js';
+import { buildThreads } from './lib/threads.js';
+import { excerpt } from './lib/excerpt.js';
 import { h } from './ui/dom.js';
+import { popup } from './ui/popup.js';
+import { renderComments } from './ui/comments-view.js';
 import { download, readText } from './ui/download.js';
 
 const KEY = 'editor.githubKey';
@@ -22,6 +26,7 @@ const REASONS = {
   'past-date': 'Choose a closing date that has not passed.',
 };
 const fakeHistory = isLocal() && new URLSearchParams(location.search).get('history') === 'fake';
+const NO_KEY = 'No GitHub key is saved in this browser. Save one under “GitHub key” at the top of this page before putting out or taking back. A private window does not keep it.';
 
 const main = document.getElementById('main');
 const who = document.getElementById('who');
@@ -75,7 +80,14 @@ async function showManager(user) {
   const history = () => (fakeHistory ? memoryHistory : createHistory({ token: storage.get(KEY) }));
   const deps = () => ({ store, history: history(), now: () => new Date() });
   const log = h('ul', { class: 'log', role: 'status' });
-  const report = (text, bad = false) => { log.prepend(h('li', { class: bad ? 'warning' : '' }, text)); };
+  /** Adds to the list at the top and shows a popup where Pete is looking. */
+  const report = (text, bad = false, short = text) => {
+    log.prepend(h('li', { class: bad ? 'warning' : '' }, text));
+    popup(short, { bad });
+  };
+  const hasKey = () => fakeHistory || Boolean(storage.get(KEY));
+  const keyWarnings = [h('p', { class: 'warning' }, NO_KEY), h('p', { class: 'warning' }, NO_KEY)];
+  const showKeyWarnings = () => keyWarnings.forEach(p => { p.hidden = hasKey(); });
   /** Runs an action, shows any failure in plain words, then redraws the lists. */
   const act = action => async event => {
     const pressed = event?.currentTarget;
@@ -94,12 +106,13 @@ async function showManager(user) {
 
   // The GitHub key stays in this browser.
   function drawKey() {
+    showKeyWarnings();
     if (fakeHistory) return keyBox.replaceChildren(h('p', { class: 'warning' }, 'Practice mode: nothing is saved to GitHub.'));
     const field = h('input', { type: 'password', autocomplete: 'off', placeholder: 'GitHub key', 'aria-label': 'GitHub key' });
     keyBox.replaceChildren(h('h2', {}, 'GitHub key'), storage.get(KEY)
       ? h('div', { class: 'panel actions' }, h('span', { class: 'name' }, 'A key is saved in this browser.'),
         button('Check it', act(async () => { await history().check(); report('The key works and editor-books is private.'); })),
-        button('Forget key', () => { storage.remove(KEY); drawKey(); }))
+        button('Forget key', () => { storage.remove(KEY); drawKey(); report('The key was removed from this browser.'); }))
       : h('div', { class: 'panel actions' }, field, button('Save key', act(async () => {
         const token = field.value.trim();
         if (!token) return;
@@ -138,6 +151,7 @@ async function showManager(user) {
       offered,
       h('label', {}, 'Book', bookSelect), newBook,
       h('label', {}, 'Close on', closes),
+      keyWarnings[0],
       h('div', {}, button('Put out', act(async () => {
         const picked = chosen.filter(c => c.tick.checked);
         if (!picked.length) throw new Error('Tick at least one file.');
@@ -188,25 +202,61 @@ async function showManager(user) {
         const date = h('input', { type: 'date', class: 'date', value: day(open ? chapter.closesAt : new Date(Date.now() + 7 * 86400000)), 'aria-label': 'New closing date' });
         const tick = open ? null : h('input', { type: 'checkbox', 'aria-label': `Select ${chapter.title}` });
         if (tick) selected.set(tick, where);
+        // The comments, read only, under the chapter's line.
+        const panel = h('div', { class: 'comments-panel', hidden: true });
+        const read = count === 0 ? null : button(`Read comments (${count})`, async () => {
+          if (!panel.hidden) {
+            panel.hidden = true;
+            read.textContent = `Read comments (${count})`;
+            return;
+          }
+          read.disabled = true;
+          try {
+            const all = await store.getComments(book.id, chapter.id, chapter.round);
+            renderComments(panel, {
+              threads: buildThreads(all), editorId: null, open: false,
+              context: t => {
+                const words = excerpt(chapter.text, t.position);
+                return words ? `After “${words}”` : '';
+              },
+            });
+            panel.hidden = false;
+            read.textContent = 'Hide comments';
+          } catch (error) {
+            console.error(error);
+            report(`Could not read the comments: ${error.message}`, true);
+          }
+          read.disabled = false;
+        });
         return h('li', {},
           tick,
           h('span', { class: 'name' }, chapter.title),
           h('span', { class: open ? 'open' : 'quiet' },
-            `${open ? 'Open until' : 'Closed'} ${formatClosing(chapter.closesAt)} · ${comments(count)}${!open && chapter.takenBack ? ' · taken back' : ''}`),
+            `${open ? 'Open until' : 'Closed'} ${formatClosing(chapter.closesAt)} · ${comments(count)}`),
+          !open && chapter.takenBack ? h('span', { class: 'badge' }, '✓ Taken back') : null,
           h('span', { class: 'actions' },
+            read,
             open ? button('Close now', act(() => changeDate(deps(), { ...where, closesAt: new Date() })))
-              : button('Take back (download)', act(async () => download([toFile(await takeBack(deps(), where))], 'comments')), true),
+              : button('Take back (download)', act(async () => {
+                const file = toFile(await takeBack(deps(), where));
+                download([file], 'comments');
+                report(`Downloaded ${file.name}. Look in your Downloads folder.`);
+              }), true),
             date,
             button(open ? 'Change date' : 'Reopen', act(async () => {
               const closesAt = closingInstant(date.value);
               if (closesAt <= new Date()) throw new Error(REASONS['past-date']);
               await changeDate(deps(), { ...where, closesAt });
             })),
-            button('Clean copy', act(async () => download([{ name: chapter.fileName, text: await store.getSource(book.id, chapter.id) }], 'clean'))),
+            button('Download clean copy', act(async () => {
+              download([{ name: chapter.fileName, text: await store.getSource(book.id, chapter.id) }], 'clean');
+              report(`Downloaded a clean copy of ${chapter.fileName}. Look in your Downloads folder.`);
+            })),
             records === 0 ? button('Withdraw', act(async () => {
               if (confirm(`Withdraw ${chapter.title}? Editors will no longer see it.`)) await withdrawChapter(deps(), where);
             })) : null,
           ),
+          panel,
         );
       }));
       return h('div', {}, h('h3', {}, book.title), h('ul', { class: 'rows' }, rows),
@@ -218,9 +268,18 @@ async function showManager(user) {
           }
           if (!files.length) throw new Error('Nothing was taken back. Tick the chapters first.');
           download(files, 'comments');
+          report(files.length === 1
+            ? `Downloaded ${files[0].name}. Look in your Downloads folder.`
+            : `Downloaded ${files.length} chapters in one .zip file. Look in your Downloads folder.`);
         }))) : null);
     }));
-    chapterBox.replaceChildren(h('h2', {}, 'Chapters'), ...(sections.length ? sections : [h('p', { class: 'quiet' }, 'Nothing has been put out yet.')]));
+    chapterBox.replaceChildren(
+      h('h2', {}, 'Chapters'),
+      h('p', { class: 'quiet' }, 'A clean copy is only a download without comments. Comments stay here until a chapter is taken back and put out again.'),
+      keyWarnings[1],
+      ...(sections.length ? sections : [h('p', { class: 'quiet' }, 'Nothing has been put out yet.')]),
+    );
+    showKeyWarnings();
   }
 
   cleanBox.replaceChildren(
@@ -263,7 +322,13 @@ async function showManager(user) {
         h('span', { class: 'name' }, invite.displayName), link,
         h('span', { class: 'actions' },
           button('Copy link', async () => {
-            try { await navigator.clipboard.writeText(link.value); report(`Link for ${invite.displayName} copied.`); } catch { link.focus(); report('Select the link and copy it.'); }
+            try {
+              await navigator.clipboard.writeText(link.value);
+              report(`Link for ${invite.displayName} copied.`, false, 'Copied');
+            } catch {
+              link.focus();
+              report('Could not copy. Select the link and copy it yourself.', true);
+            }
           }),
           button('Cancel link', act(async () => {
             if (confirm(`Cancel the link for ${invite.displayName}? It stops working at once.`)) await store.cancelInvite(invite.code);

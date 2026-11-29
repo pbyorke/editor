@@ -106,7 +106,8 @@ function showChapter(bookId, chId) {
   const composer = h('div', { class: 'composer', hidden: true }, fieldTitle, field, note, h('div', { class: 'actions' }, saveButton, cancelButton));
   const old = h('div', { class: 'composer', hidden: true });
   const spotButton = h('button', { type: 'button', class: 'button fill', onclick: () => compose({ parent: null, position: pending }) }, '+ Comment');
-  const spotBar = h('div', { class: 'spotbar', hidden: true }, h('span', {}, 'Spot chosen'), spotButton);
+  const spotCancel = h('button', { type: 'button', class: 'button', onclick: () => { pending = null; draw(); } }, 'Cancel');
+  const spotBar = h('div', { class: 'spotbar', hidden: true }, h('span', {}, 'Spot chosen'), spotButton, spotCancel);
   const showAll = h('button', { type: 'button', class: 'button show-comments', onclick: () => side.classList.toggle('shown') }, 'Comments');
   const side = h('aside', {}, h('button', { type: 'button', class: 'link close-side', onclick: () => side.classList.remove('shown') }, 'Close'), old, composer, list);
 
