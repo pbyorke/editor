@@ -75,3 +75,9 @@ test('reserved marks in the text itself are detected', () => {
   assert.equal(hasReservedMarks('odd ⟦ here'), true);
   assert.equal(hasReservedMarks(buildDownload('A.\n', [c('a', 2, '⟦')], f)), false);
 });
+test('a mark is never put inside a hidden note', () => {
+  const s = '%% secret %%\nWords.\n';
+  const out = buildDownload(s, [c('a', 5, 'x')], f);
+  assert.ok(out.includes('%% secret %%⟦1⟧'));
+  assert.equal(stripComments(out), s);
+});

@@ -20,7 +20,9 @@ export function buildDownload(source, comments, formatStamp) {
   const notes = noteRanges(source);
   const inserts = [];
   for (const thread of buildThreads(comments)) {
-    const at = Math.min(Math.max(thread.position, 0), source.length);
+    let at = Math.min(Math.max(thread.position, 0), source.length);
+    // A position inside a hidden note moves to its end, so the mark can be seen.
+    at = notes.find(([from, to]) => from < at && at < to)?.[1] ?? at;
     inserts.push({ at, kind: 0, number: thread.number, text: `⟦${thread.number}⟧` });
     inserts.push({ at: boxPlace(source, blocks, notes, at), kind: 1, number: thread.number, text: box(thread, eol, formatStamp) });
   }

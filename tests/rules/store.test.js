@@ -1,0 +1,122 @@
+// The store against the emulator, with the real rules.
+import { test, before, beforeEach, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { createStore } from '../../js/store.js';
+import { putOut, takeBack, changeDate } from '../../js/lib/flows.js';
+
+const require = createRequire(`${process.env.HOME}/code-tools/editor/package.json`);
+const { initializeTestEnvironment } = require('@firebase/rules-unit-testing');
+const fs = require('firebase/firestore');
+
+let env, manager, ann, annDb;
+const code = 'A'.repeat(22), dead = 'X'.repeat(22);
+const tomorrow = () => new Date(Date.now() + 86400000);
+const where = { bookId: 'my-book', chId: 'ch-01', bookTitle: 'My Book' };
+const history = { async save() { return { committed: true }; } };
+const deps = () => ({ store: manager, history, now: () => new Date() });
+const source = '# One\n\n%% secret %%\nSome words here.\n';
+const publish = () => putOut(deps(), { bookTitle: 'My Book', fileName: '01-one.md', source, closesAt: tomorrow() });
+const say = (extra = {}) => ({ round: 1, editorId: 'ea', name: 'Ann', parent: null, position: source.indexOf('words') + 5, body: 'hm', ...extra });
+const comments = () => manager.getComments('my-book', 'ch-01', 1);
+
+before(async () => {
+  env = await initializeTestEnvironment({ projectId: 'demo-editor', firestore: { rules: readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8') } });
+});
+after(() => env.cleanup());
+beforeEach(async () => {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    await fs.setDoc(fs.doc(db, 'config/manager'), { uid: 'mgr' });
+  });
+  const mdb = env.authenticatedContext('mgr').firestore();
+  manager = createStore(mdb, fs);
+  annDb = env.authenticatedContext('ann').firestore();
+  ann = createStore(annDb, fs);
+  await manager.createInvite({ code, editorId: 'ea', displayName: 'Ann' });
+  await manager.createInvite({ code: dead, editorId: 'ex', displayName: 'Cy' });
+  await manager.cancelInvite(dead);
+});
+
+test('only the manager is the manager', async () => {
+  assert.equal(await manager.isManager(), true);
+  assert.equal(await ann.isManager(), false);
+});
+test('invites are listed with their state', async () => {
+  const list = await manager.listInvites();
+  assert.deepEqual(list.map(i => [i.displayName, i.cancelled]), [['Ann', false], ['Cy', true]]);
+});
+test('joining with a live link, and with dead ones', async () => {
+  assert.deepEqual(await ann.join('ann', code), { editorId: 'ea', displayName: 'Ann' });
+  await assert.rejects(ann.join('ann', dead), { code: 'bad-link' });
+  await assert.rejects(ann.join('ann', 'Z'.repeat(22)), { code: 'bad-link' });
+});
+test('a chapter that does not exist is null for the manager', async () => {
+  assert.equal(await manager.getChapter('my-book', 'ch-09'), null);
+});
+test('putting out writes book, chapter and source; editors see the shown text', async () => {
+  await publish();
+  await ann.join('ann', code);
+  assert.deepEqual(await ann.listBooks(), [{ id: 'my-book', title: 'My Book' }]);
+  const [chapter] = await ann.listChapters('my-book');
+  assert.equal(chapter.id, 'ch-01');
+  assert.ok(chapter.closesAt instanceof Date);
+  assert.ok(!chapter.text.includes('secret'));
+  assert.equal(await manager.getSource('my-book', 'ch-01'), source);
+});
+test('withdrawn chapters vanish for editors only', async () => {
+  await publish(); await ann.join('ann', code);
+  await manager.withdraw('my-book', 'ch-01');
+  assert.deepEqual(await ann.listChapters('my-book'), []);
+  assert.equal((await manager.listChapters('my-book', { all: true })).length, 1);
+});
+test('saving the same comment twice leaves one', async () => {
+  await publish(); await ann.join('ann', code);
+  const id = ann.newCommentId('my-book', 'ch-01');
+  await ann.addComment('my-book', 'ch-01', id, say());
+  await ann.addComment('my-book', 'ch-01', id, say());
+  const all = await comments();
+  assert.equal(all.length, 1);
+  assert.ok(all[0].created instanceof Date);
+  await assert.rejects(ann.addComment('my-book', 'ch-01', id, say({ body: 'different' })));
+});
+test('editing, deleting and counting', async () => {
+  await publish(); await ann.join('ann', code);
+  await ann.addComment('my-book', 'ch-01', 'one', say());
+  await ann.editComment('my-book', 'ch-01', 'one', 'better');
+  assert.equal((await comments())[0].body, 'better');
+  await ann.deleteComment('my-book', 'ch-01', 'one');
+  assert.deepEqual([(await comments())[0].deleted, (await comments())[0].body], [true, '']);
+  assert.equal(await ann.countAll('my-book', 'ch-01', 1), 1);
+});
+test('watching shows new comments with a time at once', async () => {
+  await publish(); await ann.join('ann', code);
+  let stop;
+  const seen = new Promise((resolve, reject) => {
+    stop = ann.watchComments('my-book', 'ch-01', 1, list => { if (list.length) resolve(list); }, reject);
+  });
+  await ann.addComment('my-book', 'ch-01', 'one', say());
+  const list = await seen; stop();
+  assert.ok(list[0].created instanceof Date);
+});
+test('watching a chapter reports its closing', async () => {
+  await publish(); await ann.join('ann', code);
+  let stop;
+  const first = new Promise((resolve, reject) => { stop = ann.watchChapter('my-book', 'ch-01', resolve, reject); });
+  assert.equal((await first).round, 1);
+  stop();
+});
+test('a full round: comment, close now, no late comment, take back', async () => {
+  await publish(); await ann.join('ann', code);
+  await ann.addComment('my-book', 'ch-01', 'one', say({ body: 'lovely' }));
+  await changeDate(deps(), { ...where, closesAt: new Date() });
+  await assert.rejects(ann.addComment('my-book', 'ch-01', 'two', say()));
+  const got = await takeBack(deps(), where);
+  assert.match(got.text, /\[!comment\] 1 · Ann/);
+  assert.ok(got.text.includes('%% secret %%'));
+  assert.equal((await manager.getChapter('my-book', 'ch-01')).takenBack, true);
+  await changeDate(deps(), { ...where, closesAt: tomorrow() });
+  assert.equal((await manager.getChapter('my-book', 'ch-01')).takenBack, false);
+});

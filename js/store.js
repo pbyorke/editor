@@ -1,0 +1,120 @@
+// Every read and write of the database. The Firestore functions are passed in,
+// so the browser and the tests share this file.
+export function createStore(db, fs) {
+  const at = (...path) => fs.doc(db, ...path);
+  const all = (...path) => fs.collection(db, ...path);
+  const chapterAt = (b, c) => at('books', b, 'chapters', c);
+  const commentsOf = (b, c) => all('books', b, 'chapters', c, 'comments');
+  const commentAt = (b, c, id) => at('books', b, 'chapters', c, 'comments', id);
+  const roundQuery = (b, c, round) => fs.query(commentsOf(b, c), fs.where('round', '==', round));
+  const denied = error => error?.code === 'permission-denied';
+
+  const date = value => value?.toDate?.() ?? value;
+  const toChapter = snap => ({ id: snap.id, ...snap.data(), closesAt: date(snap.data().closesAt) });
+  // 'estimate' gives a comment a time before the server has confirmed it.
+  const toComment = snap => {
+    const data = snap.data({ serverTimestamps: 'estimate' });
+    return { id: snap.id, ...data, created: date(data.created), updated: date(data.updated) };
+  };
+
+  const badLink = () => Object.assign(new Error('This link no longer works.'), { code: 'bad-link' });
+
+  return {
+    // Editors
+    async join(uid, code) {
+      const invite = await fs.getDoc(at('invites', code));
+      if (!invite.exists() || invite.data().cancelled) throw badLink();
+      const { editorId, displayName } = invite.data();
+      try {
+        await fs.setDoc(at('members', uid), { code, editorId, displayName });
+      } catch (error) {
+        throw denied(error) ? badLink() : error;
+      }
+      return { editorId, displayName };
+    },
+    async listBooks() {
+      const snap = await fs.getDocs(all('books'));
+      return snap.docs.map(d => ({ id: d.id, title: d.data().title })).sort((a, b) => a.title.localeCompare(b.title));
+    },
+    async listChapters(bookId, { all: everything = false } = {}) {
+      const chapters = all('books', bookId, 'chapters');
+      const snap = await fs.getDocs(everything ? chapters : fs.query(chapters, fs.where('withdrawn', '==', false)));
+      return snap.docs.map(toChapter).sort((a, b) => a.number - b.number);
+    },
+    watchChapter(bookId, chId, onChange, onError) {
+      return fs.onSnapshot(chapterAt(bookId, chId), snap => onChange(snap.exists() ? toChapter(snap) : null), onError);
+    },
+    watchComments(bookId, chId, round, onChange, onError) {
+      return fs.onSnapshot(roundQuery(bookId, chId, round), snap => onChange(snap.docs.map(toComment)), onError);
+    },
+    newCommentId: (bookId, chId) => fs.doc(commentsOf(bookId, chId)).id,
+    async addComment(bookId, chId, id, { round, editorId, name, parent, position, body }) {
+      const ref = commentAt(bookId, chId, id);
+      try {
+        await fs.setDoc(ref, {
+          round, editorId, name, parent, position, body,
+          created: fs.serverTimestamp(), updated: fs.serverTimestamp(), deleted: false,
+        });
+      } catch (error) {
+        // A second save of a comment that already arrived is refused; that is success.
+        if (!denied(error)) throw error;
+        const existing = await fs.getDoc(ref).catch(() => null);
+        if (existing?.data()?.body !== body || existing.data().editorId !== editorId) throw error;
+      }
+    },
+    editComment: (bookId, chId, id, body) =>
+      fs.updateDoc(commentAt(bookId, chId, id), { body, updated: fs.serverTimestamp() }),
+    deleteComment: (bookId, chId, id) =>
+      fs.updateDoc(commentAt(bookId, chId, id), { body: '', deleted: true, updated: fs.serverTimestamp() }),
+
+    // Shared
+    async countAll(bookId, chId, round) {
+      return (await fs.getCountFromServer(roundQuery(bookId, chId, round))).data().count;
+    },
+
+    // Manager
+    async isManager() {
+      try {
+        await fs.getDocs(all('invites'));
+        return true;
+      } catch (error) {
+        if (denied(error)) return false;
+        throw error;
+      }
+    },
+    async getChapter(bookId, chId) {
+      const snap = await fs.getDoc(chapterAt(bookId, chId));
+      return snap.exists() ? toChapter(snap) : null;
+    },
+    async getSource(bookId, chId) {
+      const snap = await fs.getDoc(at('books', bookId, 'chapters', chId, 'private', 'source'));
+      if (!snap.exists()) throw new Error('The text of this chapter is missing.');
+      return snap.data().text;
+    },
+    async getComments(bookId, chId, round) {
+      return (await fs.getDocs(roundQuery(bookId, chId, round))).docs.map(toComment);
+    },
+    async putChapter(bookId, bookTitle, chId, { id, ...chapter }, source) {
+      const batch = fs.writeBatch(db);
+      batch.set(at('books', bookId), { title: bookTitle }, { merge: true });
+      batch.set(chapterAt(bookId, chId), chapter);
+      batch.set(at('books', bookId, 'chapters', chId, 'private', 'source'), { text: source });
+      await batch.commit();
+    },
+    // A time that is not in the future means "now", by the server's clock, so a
+    // computer running fast or slow cannot let a late comment in.
+    setClosing: (bookId, chId, closesAt, reopen) => fs.updateDoc(chapterAt(bookId, chId), {
+      closesAt: closesAt > new Date() ? closesAt : fs.serverTimestamp(),
+      ...(reopen ? { takenBack: false } : {}),
+    }),
+    markTakenBack: (bookId, chId) => fs.updateDoc(chapterAt(bookId, chId), { takenBack: true }),
+    withdraw: (bookId, chId) => fs.updateDoc(chapterAt(bookId, chId), { withdrawn: true }),
+    async listInvites() {
+      const snap = await fs.getDocs(all('invites'));
+      return snap.docs.map(d => ({ code: d.id, ...d.data() })).sort((a, b) => a.displayName.localeCompare(b.displayName));
+    },
+    createInvite: ({ code, editorId, displayName }) =>
+      fs.setDoc(at('invites', code), { editorId, displayName, createdAt: fs.serverTimestamp(), cancelled: false }),
+    cancelInvite: code => fs.updateDoc(at('invites', code), { cancelled: true }),
+  };
+}
