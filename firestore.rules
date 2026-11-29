@@ -1,0 +1,90 @@
+rules_version = '2';
+// Everything that matters is enforced here: the pages are public code.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    // config/manager is set once, by hand, in the Firebase console.
+    function isManager() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/config/manager)
+        && request.auth.uid == get(/databases/$(database)/documents/config/manager).data.uid;
+    }
+    function memberPath() { return /databases/$(database)/documents/members/$(request.auth.uid); }
+    function me() { return get(memberPath()).data; }
+    function invite(code) { return get(/databases/$(database)/documents/invites/$(code)).data; }
+    // An editor is a device that joined with a link that is still live.
+    function isEditor() { return signedIn() && exists(memberPath()) && invite(me().code).cancelled == false; }
+
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow list, create, update: if isManager();
+    }
+
+    match /members/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isManager());
+      allow list: if isManager();
+      allow create, update: if signedIn() && request.auth.uid == uid && joins(request.resource.data);
+      function joins(m) {
+        return m.keys().hasOnly(['code', 'editorId', 'displayName'])
+          && m.keys().hasAll(['code', 'editorId', 'displayName'])
+          && m.code is string
+          && invite(m.code).cancelled == false
+          && m.editorId == invite(m.code).editorId
+          && m.displayName == invite(m.code).displayName;
+      }
+    }
+
+    match /books/{book} {
+      allow read: if isManager() || isEditor();
+      allow create, update: if isManager();
+
+      match /chapters/{chapter} {
+        allow read: if isManager() || (isEditor() && resource.data.withdrawn == false);
+        allow create, update: if isManager();
+
+        // The full text, hidden notes included.
+        match /private/{item} {
+          allow read, create, update: if isManager();
+        }
+
+        match /comments/{comment} {
+          function parentChapter() { return get(/databases/$(database)/documents/books/$(book)/chapters/$(chapter)).data; }
+          function isOpen() { return parentChapter().withdrawn == false && request.time < parentChapter().closesAt; }
+          function answers(parent) {
+            return get(/databases/$(database)/documents/books/$(book)/chapters/$(chapter)/comments/$(parent)).data;
+          }
+
+          allow read: if isManager() || (isEditor() && parentChapter().withdrawn == false);
+
+          allow create: if isEditor() && isOpen() && isNew(request.resource.data);
+          function isNew(c) {
+            let fields = ['round', 'editorId', 'name', 'parent', 'position', 'body', 'created', 'updated', 'deleted'];
+            return c.keys().hasOnly(fields) && c.keys().hasAll(fields)
+              && c.editorId == me().editorId
+              && c.name == invite(me().code).displayName
+              && c.round == parentChapter().round
+              && c.created == request.time && c.updated == request.time
+              && c.deleted == false
+              && c.body is string && c.body.size() >= 1 && c.body.size() <= 2000
+              && c.position is int && c.position >= 0
+              // Replies answer a comment of this round, never another reply.
+              && (c.parent == null || (c.parent is string
+                    && answers(c.parent).parent == null && answers(c.parent).round == c.round));
+          }
+
+          allow update: if isEditor() && isOpen()
+            && resource.data.editorId == me().editorId
+            && resource.data.round == parentChapter().round
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['body', 'updated', 'deleted'])
+            && isEdit(request.resource.data);
+          function isEdit(c) {
+            return c.updated == request.time
+              && c.deleted is bool
+              && c.body is string && c.body.size() <= 2000
+              && (c.deleted || c.body.size() >= 1);
+          }
+        }
+      }
+    }
+  }
+}
