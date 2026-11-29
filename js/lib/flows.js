@@ -1,0 +1,70 @@
+// Pete's actions. The order is fixed: check, save to history, then change the store,
+// so a failure part way leaves something that can safely be tried again.
+import { readChapterFile, bookIdFor, chapterIdFor } from './chapter-file.js';
+import { buildDownload, stripComments, countCommentBoxes, hasReservedMarks } from './comment-file.js';
+import { planPutOut, canTakeBack, canWithdraw } from './rounds.js';
+import { maskHidden } from './text.js';
+import { pathFor } from './history.js';
+import { formatStamp, isOpen } from './dates.js';
+
+const refused = reason => ({ status: 'refused', reason });
+
+async function mustFind(store, bookId, chId) {
+  const chapter = await store.getChapter(bookId, chId);
+  if (!chapter) throw new Error('That chapter was not found.');
+  if (chapter.withdrawn) throw new Error('That chapter was withdrawn.');
+  return chapter;
+}
+
+export async function putOut({ store, history, now }, { bookTitle, fileName, source, closesAt, number, title, confirmStrip }) {
+  const found = readChapterFile(fileName, source);
+  const chapterNumber = number ?? found.number;
+  const chapterTitle = title?.trim() || found.title;
+  const book = bookTitle.trim();
+  if (!book) return refused('no-book');
+  if (!Number.isInteger(chapterNumber) || chapterNumber < 0) return refused('no-number');
+  if (!chapterTitle) return refused('no-title');
+  const clean = stripComments(source);
+  if (clean !== source && !confirmStrip) return { status: 'confirm-strip', boxes: countCommentBoxes(source) };
+  if (hasReservedMarks(clean)) return refused('reserved-marks');
+  if (!isOpen(closesAt, now())) return refused('past-date');
+
+  const bookId = bookIdFor(book);
+  const chId = chapterIdFor(chapterNumber);
+  const existing = await store.getChapter(bookId, chId);
+  const count = existing ? await store.countAll(bookId, chId, existing.round) : 0;
+  const plan = planPutOut(existing, count, now());
+  if (!plan.ok) return refused(plan.reason);
+
+  await history.save(pathFor(bookId, chapterNumber), clean, `${book}, chapter ${chapterNumber}: round ${plan.round} put out`);
+  await store.putChapter(bookId, book, chId, {
+    number: chapterNumber, title: chapterTitle, fileName, text: maskHidden(clean),
+    round: plan.round, closesAt, takenBack: false, withdrawn: false,
+  }, clean);
+  return { status: 'done', round: plan.round };
+}
+
+export async function takeBack({ store, history, now }, { bookId, chId, bookTitle }) {
+  const chapter = await mustFind(store, bookId, chId);
+  if (!canTakeBack(chapter, now())) throw new Error('This chapter is still open.');
+  const source = await store.getSource(bookId, chId);
+  const comments = await store.getComments(bookId, chId, chapter.round);
+  const text = buildDownload(source, comments, formatStamp);
+  await history.save(pathFor(bookId, chapter.number), text, `${bookTitle}, chapter ${chapter.number}: round ${chapter.round} commented`);
+  await store.markTakenBack(bookId, chId);
+  return { fileName: chapter.fileName, text };
+}
+
+export async function changeDate({ store, now }, { bookId, chId, closesAt }) {
+  const chapter = await mustFind(store, bookId, chId);
+  const reopen = !isOpen(chapter.closesAt, now()) && isOpen(closesAt, now());
+  await store.setClosing(bookId, chId, closesAt, reopen);
+}
+
+export async function withdrawChapter({ store }, { bookId, chId }) {
+  const chapter = await mustFind(store, bookId, chId);
+  if (!canWithdraw(await store.countAll(bookId, chId, chapter.round))) {
+    throw new Error('This chapter has comments, so it cannot be withdrawn.');
+  }
+  await store.withdraw(bookId, chId);
+}
