@@ -313,7 +313,7 @@ async function showManager(user) {
     ),
   );
 
-  const nameField = h('input', { placeholder: 'Display name', maxLength: 60, 'aria-label': 'Display name' });
+  const nameField = h('input', { placeholder: 'Add New Editor', maxLength: 60, 'aria-label': 'Add New Editor' });
   const editorList = h('ul', { class: 'rows' });
   editorBox.replaceChildren(
     h('h2', {}, 'Editors'), editorList,

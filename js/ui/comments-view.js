@@ -2,15 +2,22 @@
 import { formatStamp } from '../lib/dates.js';
 import { h } from './dom.js';
 
-/** context, if given, says which words each comment follows. */
-export function renderComments(el, { threads, editorId, open, active, onReply, onEdit, onDelete, context }) {
+/**
+ * context, if given, says which words each comment follows.
+ * onShow, if given, makes each comment's number a button that shows its spot in the text.
+ * empty, if given, is what to say when there are no comments to list.
+ */
+export function renderComments(el, { threads, editorId, open, active, onReply, onEdit, onDelete, onShow, context, empty }) {
   if (!threads.length) {
-    el.replaceChildren(h('p', { class: 'quiet' }, open ? 'No comments yet. Choose a spot in the text to add one.' : 'No comments.'));
+    el.replaceChildren(h('p', { class: 'quiet' }, empty ?? (open ? 'No comments yet.' : 'No comments.')));
     return;
   }
   const link = (label, action) => h('button', { type: 'button', class: 'link', onclick: action }, label);
+  const badge = number => onShow
+    ? h('button', { type: 'button', class: 'num', 'aria-label': `Show comment ${number} in the text`, onclick: () => onShow(number) }, String(number))
+    : h('span', { class: 'num' }, String(number));
   const entry = (c, number) => [
-    h('div', { class: 'who' }, `${number ? `${number} · ` : ''}${c.name} · ${formatStamp(c.created)}`),
+    h('div', { class: 'who' }, number ? badge(number) : null, `${c.name} · ${formatStamp(c.created)}`),
     h('div', { class: c.deleted ? 'body quiet' : 'body' }, c.deleted ? '(deleted)' : c.body),
     open && c.editorId === editorId && !c.deleted
       ? h('div', {}, link('Change', () => onEdit(c)), link('Delete', () => onDelete(c)))

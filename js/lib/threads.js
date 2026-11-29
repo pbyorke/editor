@@ -12,3 +12,9 @@ export function buildThreads(comments) {
     .sort((a, b) => a.position - b.position || byTime(a.root, b.root))
     .map((t, i) => ({ number: i + 1, ...t }));
 }
+
+/** The threads one editor has a hand in: their comment, or a reply of theirs. Numbers stay as they were. */
+export function threadsBy(threads, editorId) {
+  const own = c => c.editorId === editorId && !c.deleted;
+  return threads.filter(t => own(t.root) || t.replies.some(own));
+}

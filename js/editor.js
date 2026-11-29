@@ -5,7 +5,7 @@ import { codeFromHash } from './lib/links.js';
 import { safeStorage } from './lib/safe-storage.js';
 import { joinAsEditor } from './lib/session.js';
 import { formatClosing, isOpen } from './lib/dates.js';
-import { buildThreads } from './lib/threads.js';
+import { buildThreads, threadsBy } from './lib/threads.js';
 import { draftKey, saveDraft, loadDraft, clearDraft } from './lib/drafts.js';
 import { h } from './ui/dom.js';
 import { renderChapter, positionFromPoint } from './ui/chapter-view.js';
@@ -19,6 +19,7 @@ const main = document.getElementById('main');
 const who = document.getElementById('who');
 const storage = safeStorage();
 let store, me, leave = () => {};
+let mineOnly = false; // which comments are listed; kept from chapter to chapter
 
 const message = (text, ...extra) => main.replaceChildren(h('div', { class: 'notice' }, h('p', {}, text), ...extra));
 const retry = () => h('button', { type: 'button', class: 'button', onclick: () => location.reload() }, 'Try again');
@@ -103,6 +104,7 @@ function showChapter(bookId, chId) {
 
   const status = h('span', { class: 'quiet' });
   const text = h('article', { class: 'text' });
+  const hint = h('p', { class: 'hint', hidden: true }, 'To comment, click or tap a spot in the text, then choose “+ Comment”.');
   const list = h('div', { id: 'comments' });
   const field = h('textarea', { maxLength: 2000, rows: 4, 'aria-label': 'Your comment', oninput: () => { draft.body = field.value; saveDraft(storage, key, draft); } });
   const fieldTitle = h('strong');
@@ -115,10 +117,14 @@ function showChapter(bookId, chId) {
   const spotCancel = h('button', { type: 'button', class: 'button', onclick: () => { pending = null; draw(); } }, 'Cancel');
   const spotBar = h('div', { class: 'spotbar', hidden: true }, h('span', {}, 'Spot chosen'), spotButton, spotCancel);
   const showAll = h('button', { type: 'button', class: 'button show-comments', onclick: () => side.classList.toggle('shown') }, 'Comments');
-  const side = h('aside', {}, h('button', { type: 'button', class: 'link close-side', onclick: () => side.classList.remove('shown') }, 'Close'), old, composer, list);
+  const choice = (label, value) => h('button', { type: 'button', onclick: () => { mineOnly = value; draw(); } }, label);
+  const allChoice = choice('All comments', false), mineChoice = choice('My comments', true);
+  const filter = h('div', { class: 'choice', role: 'group', 'aria-label': 'Which comments to list' }, allChoice, mineChoice);
+  const side = h('aside', {}, h('button', { type: 'button', class: 'link close-side', onclick: () => side.classList.remove('shown') }, 'Close'), old, composer, filter, list);
 
   main.replaceChildren(
     h('div', { class: 'chapter-head' }, h('button', { type: 'button', class: 'link', onclick: () => go('') }, '‹ Chapters'), status, showAll),
+    hint,
     h('div', { class: 'split' }, text, side),
     spotBar,
   );
@@ -169,17 +175,30 @@ function showChapter(bookId, chId) {
     renderChapter(text, chapter.text, threads, {
       pending: composer.hidden ? pending : draft?.parent === null ? draft.position : null,
       active,
-      onMark: number => { active = number; side.classList.add('shown'); draw(); document.getElementById(`thread-${number}`)?.scrollIntoView({ block: 'nearest' }); },
+      onMark: number => {
+        active = number;
+        // A mark whose comment is filtered out brings the whole list back.
+        if (mineOnly && !threadsBy(threads, me.editorId).some(t => t.number === number)) mineOnly = false;
+        side.classList.add('shown');
+        draw();
+        document.getElementById(`thread-${number}`)?.scrollIntoView({ block: 'nearest' });
+      },
     });
     text.classList.toggle('commentable', open);
+    hint.hidden = !open;
     renderComments(list, {
-      threads, editorId: me.editorId, open, active,
+      threads: mineOnly ? threadsBy(threads, me.editorId) : threads, editorId: me.editorId, open, active,
+      empty: mineOnly ? 'You have no comments in this chapter yet.' : undefined,
+      // On a phone the list covers the text, so it is put away first.
+      onShow: number => { active = number; side.classList.remove('shown'); draw(); text.querySelector('.mark.active')?.scrollIntoView({ block: 'center' }); },
       onReply: thread => compose({ parent: thread.root.id, position: thread.position }),
       onEdit: c => compose({ parent: c.parent, position: c.position, id: c.id, body: c.body, edit: true }),
       onDelete: c => {
         if (confirm('Delete this comment?')) store.deleteComment(bookId, chId, c.id).catch(() => alert('Could not delete it.'));
       },
     });
+    allChoice.setAttribute('aria-pressed', String(!mineOnly));
+    mineChoice.setAttribute('aria-pressed', String(mineOnly));
     showAll.textContent = `Comments (${comments.filter(c => !c.deleted).length})`;
     spotBar.hidden = pending === null || !composer.hidden;
     // Nothing may be typed over, or replaced, while a comment is on its way.
