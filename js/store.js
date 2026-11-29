@@ -123,5 +123,7 @@ export function createStore(db, fs) {
     createInvite: ({ code, editorId, displayName }) =>
       fs.setDoc(at('invites', code), { editorId, displayName, createdAt: fs.serverTimestamp(), cancelled: false }),
     cancelInvite: code => fs.updateDoc(at('invites', code), { cancelled: true }),
+    /** Refused by the rules unless the link is already cancelled. Comments are kept. */
+    removeInvite: code => fs.deleteDoc(at('invites', code)),
   };
 }

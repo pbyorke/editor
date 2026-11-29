@@ -48,6 +48,12 @@ test('invites are listed with their state', async () => {
   const list = await manager.listInvites();
   assert.deepEqual(list.map(i => [i.displayName, i.cancelled]), [['Ann', false], ['Cy', true]]);
 });
+test('a cancelled editor can be removed from the list; a live one cannot', async () => {
+  await assert.rejects(manager.removeInvite(code));
+  await manager.removeInvite(dead);
+  assert.deepEqual((await manager.listInvites()).map(i => i.displayName), ['Ann']);
+  await assert.rejects(ann.join('ann', dead), { code: 'bad-link' });
+});
 test('joining with a live link, and with dead ones', async () => {
   assert.deepEqual(await ann.join('ann', code), { editorId: 'ea', displayName: 'Ann' });
   await assert.rejects(ann.join('ann', dead), { code: 'bad-link' });

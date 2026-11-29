@@ -316,7 +316,17 @@ async function showManager(user) {
     const invites = await store.listInvites();
     const base = new URL('./', location.href).href;
     editorList.replaceChildren(...invites.map(invite => {
-      if (invite.cancelled) return h('li', {}, h('span', { class: 'name' }, invite.displayName), h('span', { class: 'quiet' }, 'Cancelled'));
+      if (invite.cancelled) {
+        return h('li', {},
+          h('span', { class: 'name' }, invite.displayName),
+          h('span', { class: 'quiet' }, 'Cancelled'),
+          button('Remove', act(async () => {
+            if (!confirm(`Remove ${invite.displayName} from this list? Their comments stay.`)) return;
+            await store.removeInvite(invite.code);
+            report(`Removed ${invite.displayName} from the list.`);
+          })),
+        );
+      }
       const link = h('input', { readOnly: true, value: linkFor(base, invite.code), 'aria-label': `Link for ${invite.displayName}`, onfocus: event => event.target.select() });
       return h('li', {},
         h('span', { class: 'name' }, invite.displayName), link,

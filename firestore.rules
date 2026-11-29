@@ -18,6 +18,8 @@ service cloud.firestore {
     match /invites/{code} {
       allow get: if signedIn();
       allow list, create, update: if isManager();
+      // Only a cancelled link may be cleared from the list.
+      allow delete: if isManager() && resource.data.cancelled == true;
     }
 
     match /members/{uid} {
