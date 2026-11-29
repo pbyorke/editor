@@ -72,6 +72,16 @@ test('withdrawn chapters vanish for editors only', async () => {
   assert.deepEqual(await ann.listChapters('my-book'), []);
   assert.equal((await manager.listChapters('my-book', { all: true })).length, 1);
 });
+test("the manager's reads for a take back never come from a stale cache", async () => {
+  await publish(); await ann.join('ann', code);
+  await ann.addComment('my-book', 'ch-01', 'one', say());
+  const cached = () => { throw new Error('read from the cache'); };
+  const mdb = env.authenticatedContext('mgr').firestore();
+  const strict = createStore(mdb, { ...fs, getDoc: cached, getDocs: cached });
+  assert.equal((await strict.getChapter('my-book', 'ch-01')).round, 1);
+  assert.equal(await strict.getSource('my-book', 'ch-01'), source);
+  assert.equal((await strict.getComments('my-book', 'ch-01', 1)).length, 1);
+});
 test('saving the same comment twice leaves one', async () => {
   await publish(); await ann.join('ann', code);
   const id = ann.newCommentId('my-book', 'ch-01');

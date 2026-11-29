@@ -87,17 +87,19 @@ export function createStore(db, fs) {
         throw error;
       }
     },
+    // These feed take backs, so they never come from the cache: a stale copy
+    // could leave comments behind.
     async getChapter(bookId, chId) {
-      const snap = await fs.getDoc(chapterAt(bookId, chId));
+      const snap = await fs.getDocFromServer(chapterAt(bookId, chId));
       return snap.exists() ? toChapter(snap) : null;
     },
     async getSource(bookId, chId) {
-      const snap = await fs.getDoc(at('books', bookId, 'chapters', chId, 'private', 'source'));
+      const snap = await fs.getDocFromServer(at('books', bookId, 'chapters', chId, 'private', 'source'));
       if (!snap.exists()) throw new Error('The text of this chapter is missing.');
       return snap.data().text;
     },
     async getComments(bookId, chId, round) {
-      return (await fs.getDocs(roundQuery(bookId, chId, round))).docs.map(toComment);
+      return (await fs.getDocsFromServer(roundQuery(bookId, chId, round))).docs.map(toComment);
     },
     async putChapter(bookId, bookTitle, chId, { id, ...chapter }, source) {
       const batch = fs.writeBatch(db);

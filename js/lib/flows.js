@@ -8,6 +8,8 @@ import { pathFor } from './history.js';
 import { formatStamp, isOpen } from './dates.js';
 
 const refused = reason => ({ status: 'refused', reason });
+// A chapter closed this recently may still be open by the server's clock.
+const JUST_CLOSED = 10 * 60 * 1000;
 
 async function mustFind(store, bookId, chId) {
   const chapter = await store.getChapter(bookId, chId);
@@ -47,9 +49,14 @@ export async function putOut({ store, history, now }, { bookTitle, fileName, sou
 export async function takeBack({ store, history, now }, { bookId, chId, bookTitle }) {
   const chapter = await mustFind(store, bookId, chId);
   if (!canTakeBack(chapter, now())) throw new Error('This chapter is still open.');
+  // Close it by the server's clock first, so no comment can arrive after the reading.
+  if (now() - chapter.closesAt < JUST_CLOSED) await store.setClosing(bookId, chId, now(), false);
   const source = await store.getSource(bookId, chId);
   const comments = await store.getComments(bookId, chId, chapter.round);
   const text = buildDownload(source, comments, formatStamp);
+  if (stripComments(text) !== source) {
+    throw new Error('The comments could not be added without changing your text, so nothing was saved.');
+  }
   await history.save(pathFor(bookId, chapter.number), text, `${bookTitle}, chapter ${chapter.number}: round ${chapter.round} commented`);
   await store.markTakenBack(bookId, chId);
   return { fileName: chapter.fileName, text };
@@ -61,10 +68,16 @@ export async function changeDate({ store, now }, { bookId, chId, closesAt }) {
   await store.setClosing(bookId, chId, closesAt, reopen);
 }
 
-export async function withdrawChapter({ store }, { bookId, chId }) {
+export async function withdrawChapter({ store, now }, { bookId, chId }) {
   const chapter = await mustFind(store, bookId, chId);
-  if (!canWithdraw(await store.countAll(bookId, chId, chapter.round))) {
-    throw new Error('This chapter has comments, so it cannot be withdrawn.');
-  }
+  const mustBeEmpty = async () => {
+    if (!canWithdraw(await store.countAll(bookId, chId, chapter.round))) {
+      throw new Error('This chapter has comments, so it cannot be withdrawn.');
+    }
+  };
+  await mustBeEmpty();
+  // Close it before the last look, so a comment cannot slip in between.
+  if (isOpen(chapter.closesAt, now())) await store.setClosing(bookId, chId, now(), false);
+  await mustBeEmpty();
   await store.withdraw(bookId, chId);
 }

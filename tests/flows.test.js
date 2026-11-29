@@ -124,6 +124,32 @@ test('a later date reopens a closed chapter; closing early does not', async () =
   await changeDate(w.deps, { ...where, closesAt: new Date(2027, 0, 1) });
   assert.deepEqual(w.writes, [['closing', false], ['closing', false], ['closing', true]]);
 });
+test('a file that would not survive removal is never saved', async () => {
+  const w = world(); await putOut(w.deps, input()); w.later(after); w.commits.length = 0;
+  w.sources.set('my-book/ch-01', '# One\n\nWords.⟦9⟧\n');
+  await assert.rejects(takeBack(w.deps, where), /nothing was saved/);
+  assert.equal(w.commits.length, 0);
+  assert.equal(w.chapters.get('my-book/ch-01').takenBack, false);
+});
+test("a chapter that has only just closed is sealed by the server's clock before reading", async () => {
+  const w = world(); await putOut(w.deps, input()); w.writes.length = 0;
+  const read = w.store.getComments.bind(w.store);
+  w.store.getComments = async (...a) => { w.writes.push('read'); return read(...a); };
+  w.later(after);
+  await takeBack(w.deps, where);
+  assert.deepEqual(w.writes, [['closing', false], 'read', 'taken']);
+  w.writes.length = 0; w.later(new Date(2026, 11, 20));
+  await takeBack(w.deps, where);
+  assert.deepEqual(w.writes, ['read', 'taken']);
+});
+test('a comment arriving while a chapter is being withdrawn stops the withdrawal', async () => {
+  const w = world(); await putOut(w.deps, input()); w.writes.length = 0;
+  const close = w.store.setClosing.bind(w.store);
+  w.store.setClosing = async (...a) => { w.addComment(); return close(...a); };
+  await assert.rejects(withdrawChapter(w.deps, where), /has comments/);
+  assert.equal(w.chapters.get('my-book/ch-01').withdrawn, false);
+  assert.equal(w.chapters.get('my-book/ch-01').closesAt.getTime(), w.deps.now().getTime());
+});
 test('withdraw only without comments', async () => {
   const w = world(); await putOut(w.deps, input()); w.addComment();
   await assert.rejects(withdrawChapter(w.deps, where), /has comments/);

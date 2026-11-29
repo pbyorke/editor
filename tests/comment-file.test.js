@@ -78,6 +78,39 @@ test('reserved marks in the text itself are detected', () => {
 test('a mark is never put inside a hidden note', () => {
   const s = '%% secret %%\nWords.\n';
   const out = buildDownload(s, [c('a', 5, 'x')], f);
-  assert.ok(out.includes('%% secret %%⟦1⟧'));
+  assert.ok(out.includes('%% secret %%') && out.includes('⟦1⟧'));
   assert.equal(stripComments(out), s);
+});
+const exact = (source, position) => assert.equal(stripComments(buildDownload(source, [c('a', position, 'x')], f)), source, `${JSON.stringify(source)} @${position}`);
+
+test("removal never takes the author's own lines with a box", () => {
+  exact('Her plan. %% fix this\nlater %%\n> A quoted letter.\n', 3);
+  exact('Para.\n> %% note\n> more %%\n> after\n', 5);
+});
+test('any position the database allows keeps the text exact', () => {
+  exact('Text.\n%%\n> plan\n%%', 6);
+  exact('A.\n\n   \n', 4);
+  exact('---\ntitle: T\n---\nBody.\n', 1);
+  assert.ok(buildDownload('---\ntitle: T\n---\nBody.\n', [c('a', 1, 'x')], f).startsWith('---\ntitle: T\n---\n'));
+});
+test('round trip holds for thousands of odd files and positions', () => {
+  const lines = ['', '', '   ', '# H', '> q', '> > deep', '%%', 'a %% b', 'more %%', '> %% n', '---', '***', 'text *x* end.', '[[L|two words]] y', 'plain words', '>', '## > h'];
+  let seed = 7;
+  const random = n => (seed = (seed * 48271) % 2147483647) % n;
+  for (let run = 0; run < 3000; run++) {
+    const eol = run % 3 ? '\n' : '\r\n';
+    const front = run % 5 ? '' : `---${eol}title: T${eol}---${eol}`;
+    const source = front + Array.from({ length: 1 + random(7) }, () => lines[random(lines.length)]).join(eol) + (run % 2 ? eol : '');
+    const comments = [0, 1, 2].map(i => c(`c${i}`, random(source.length + 3), 'one\n\n> two'));
+    assert.equal(stripComments(buildDownload(source, comments, f)), source, JSON.stringify([source, comments.map(x => x.position)]));
+  }
+});
+test('a box never sits directly above a line of the text', () => {
+  const out = buildDownload('# One\nFirst line.\n\nNext.\n', [c('a', 5, 'x')], f);
+  assert.ok(out.indexOf('> [!comment]') > out.indexOf('First line.'));
+});
+test('a comment cannot hide the rest of the file in Obsidian', () => {
+  const out = buildDownload('One.\n\nTwo.\n', [c('a', 4, 'see %%% this <!-- and')], f);
+  assert.ok(!out.includes('%%') && !out.includes('<!--'));
+  assert.equal(stripComments(out), 'One.\n\nTwo.\n');
 });

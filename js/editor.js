@@ -175,6 +175,9 @@ function showChapter(bookId, chId) {
     });
     showAll.textContent = `Comments (${comments.filter(c => !c.deleted).length})`;
     spotBar.hidden = pending === null || !composer.hidden;
+    // Nothing may be typed over, or replaced, while a comment is on its way.
+    field.readOnly = saving;
+    cancelButton.disabled = saving;
     if (!composer.hidden) {
       saveButton.disabled = saving || !open;
       saveButton.textContent = saving ? 'Saving…' : 'Save';
@@ -192,6 +195,7 @@ function showChapter(bookId, chId) {
   }
 
   function compose({ parent, position, id, body = '', edit = false }) {
+    if (saving) return;
     if (!composer.hidden && field.value.trim() && !confirm('Discard the comment you are writing?')) return;
     draft = { round: chapter.round, id: id ?? store.newCommentId(bookId, chId), parent, position, body, edit };
     openComposer();
