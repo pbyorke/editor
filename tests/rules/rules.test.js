@@ -171,10 +171,22 @@ test('a removed link stays dead', async () => {
   await assertFails(write(cy(), `${open}/comments/n`, comment({ editorId: 'ex', name: 'Cy' })));
   await assertFails(write(as('s2'), 'members/s2', member(codeX, 'ex', 'Cy')));
 });
-test('nothing else is ever removed', async () => {
+test('the manager may erase a withdrawn chapter, its comments and its text', async () => {
+  await assertSucceeds(write(manager(), `${gone}/private/source`, { text: 's' }));
+  for (const path of [`${gone}/comments/by-ann`, `${gone}/private/source`, gone]) {
+    await assertFails(deleteDoc(doc(ann(), path)));
+    await assertFails(deleteDoc(doc(stranger(), path)));
+  }
+  for (const path of [`${gone}/comments/by-ann`, `${gone}/private/source`, gone]) await assertSucceeds(deleteDoc(doc(manager(), path)));
+});
+test('nothing belonging to a chapter that is not withdrawn is ever removed', async () => {
   for (const db of [ann(), manager()]) {
-    for (const path of [`${open}/comments/by-ann`, open, 'books/b', 'members/ann', `invites/${codeA}`, `${open}/private/source`]) {
-      await assertFails(deleteDoc(doc(db, path)));
+    for (const path of [`${open}/comments/by-ann`, `${closed}/comments/by-ann`, open, closed, 'members/ann', `invites/${codeA}`, `${open}/private/source`]) {
+      await assertFails(deleteDoc(doc(db, path)), path);
     }
   }
+});
+test('only the manager may remove a book record', async () => {
+  await assertFails(deleteDoc(doc(ann(), 'books/b')));
+  await assertSucceeds(deleteDoc(doc(manager(), 'books/b')));
 });

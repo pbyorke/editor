@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { putOut, takeBack, changeDate, withdrawChapter } from '../js/lib/flows.js';
+import { putOut, takeBack, changeDate, withdrawChapter, removeChapter } from '../js/lib/flows.js';
 
 // In-memory stand-ins that behave like the real store and history.
 function world() {
@@ -149,6 +149,17 @@ test('a comment arriving while a chapter is being withdrawn stops the withdrawal
   await assert.rejects(withdrawChapter(w.deps, where), /has comments/);
   assert.equal(w.chapters.get('my-book/ch-01').withdrawn, false);
   assert.equal(w.chapters.get('my-book/ch-01').closesAt.getTime(), w.deps.now().getTime());
+});
+test('only a withdrawn chapter can be removed, and an emptied book goes with it', async () => {
+  const w = world(); await putOut(w.deps, input()); w.writes.length = 0;
+  w.store.removeChapter = async () => { w.writes.push('remove chapter'); };
+  w.store.removeBookIfEmpty = async () => { w.writes.push('remove book if empty'); };
+  await assert.rejects(removeChapter(w.deps, where), /withdrawn/);
+  await assert.rejects(removeChapter(w.deps, { ...where, chId: 'ch-09' }), /not found/);
+  assert.deepEqual(w.writes, []);
+  await withdrawChapter(w.deps, where); w.writes.length = 0;
+  await removeChapter(w.deps, where);
+  assert.deepEqual(w.writes, ['remove chapter', 'remove book if empty']);
 });
 test('withdraw only without comments', async () => {
   const w = world(); await putOut(w.deps, input()); w.addComment();

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createStore } from '../../js/store.js';
-import { putOut, takeBack, changeDate } from '../../js/lib/flows.js';
+import { putOut, takeBack, changeDate, withdrawChapter, removeChapter } from '../../js/lib/flows.js';
 
 const require = createRequire(`${process.env.HOME}/code-tools/editor/package.json`);
 const { initializeTestEnvironment } = require('@firebase/rules-unit-testing');
@@ -87,6 +87,35 @@ test("the manager's reads for a take back never come from a stale cache", async 
   assert.equal((await strict.getChapter('my-book', 'ch-01')).round, 1);
   assert.equal(await strict.getSource('my-book', 'ch-01'), source);
   assert.equal((await strict.getComments('my-book', 'ch-01', 1)).length, 1);
+});
+test('removing a withdrawn chapter erases every round, and the empty book', async () => {
+  await publish(); await ann.join('ann', code);
+  await ann.addComment('my-book', 'ch-01', 'one', say());
+  await changeDate(deps(), { ...where, closesAt: new Date() });
+  await takeBack(deps(), where);
+  await publish();
+  await assert.rejects(removeChapter(deps(), where), /withdrawn/);
+  await withdrawChapter(deps(), where);
+  await removeChapter(deps(), where);
+  assert.equal(await manager.getChapter('my-book', 'ch-01'), null);
+  assert.deepEqual(await manager.getComments('my-book', 'ch-01', 1), []);
+  await assert.rejects(manager.getSource('my-book', 'ch-01'), /missing/);
+  assert.deepEqual(await manager.listBooks(), []);
+  assert.deepEqual(await publish(), { status: 'done', round: 1 });
+  assert.equal(await manager.countAll('my-book', 'ch-01', 1), 0);
+});
+test('a book keeps its other chapters; hundreds of comments can be erased', async () => {
+  await publish();
+  await putOut(deps(), { bookTitle: 'My Book', fileName: '02-two.md', source: '# Two\n\nMore.\n', closesAt: tomorrow() });
+  await env.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    for (let i = 0; i < 450; i++) await fs.setDoc(fs.doc(db, `books/my-book/chapters/ch-01/comments/c${i}`), { round: 0 });
+  });
+  await manager.withdraw('my-book', 'ch-01');
+  await removeChapter(deps(), where);
+  assert.deepEqual((await manager.listChapters('my-book', { all: true })).map(c => c.id), ['ch-02']);
+  assert.equal((await manager.listBooks()).length, 1);
+  assert.deepEqual(await manager.getComments('my-book', 'ch-01', 0), []);
 });
 test('saving the same comment twice leaves one', async () => {
   await publish(); await ann.join('ann', code);

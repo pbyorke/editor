@@ -81,3 +81,12 @@ export async function withdrawChapter({ store, now }, { bookId, chId }) {
   await mustBeEmpty();
   await store.withdraw(bookId, chId);
 }
+
+/** For good: the chapter and its comments leave the app. Git keeps what was saved. */
+export async function removeChapter({ store }, { bookId, chId }) {
+  const chapter = await store.getChapter(bookId, chId);
+  if (!chapter) throw new Error('That chapter was not found.');
+  if (!chapter.withdrawn) throw new Error('Only a withdrawn chapter can be removed.');
+  await store.removeChapter(bookId, chId);
+  await store.removeBookIfEmpty(bookId);
+}

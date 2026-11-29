@@ -116,6 +116,24 @@ export function createStore(db, fs) {
     }),
     markTakenBack: (bookId, chId) => fs.updateDoc(chapterAt(bookId, chId), { takenBack: true }),
     withdraw: (bookId, chId) => fs.updateDoc(chapterAt(bookId, chId), { withdrawn: true }),
+    /** Erases a withdrawn chapter: comments of every round first, the chapter last,
+        so an interrupted removal can simply be run again. */
+    async removeChapter(bookId, chId) {
+      const found = (await fs.getDocsFromServer(commentsOf(bookId, chId))).docs;
+      for (let from = 0; from < found.length; from += 400) {
+        const batch = fs.writeBatch(db);
+        found.slice(from, from + 400).forEach(comment => batch.delete(comment.ref));
+        await batch.commit();
+      }
+      const last = fs.writeBatch(db);
+      last.delete(at('books', bookId, 'chapters', chId, 'private', 'source'));
+      last.delete(chapterAt(bookId, chId));
+      await last.commit();
+    },
+    async removeBookIfEmpty(bookId) {
+      const chapters = await fs.getDocsFromServer(all('books', bookId, 'chapters'));
+      if (chapters.docs.length === 0) await fs.deleteDoc(at('books', bookId));
+    },
     async listInvites() {
       const snap = await fs.getDocs(all('invites'));
       return snap.docs.map(d => ({ code: d.id, ...d.data() })).sort((a, b) => a.displayName.localeCompare(b.displayName));

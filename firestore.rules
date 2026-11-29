@@ -38,15 +38,23 @@ service cloud.firestore {
 
     match /books/{book} {
       allow read: if isManager() || isEditor();
-      allow create, update: if isManager();
+      // The app removes a book only once its last chapter is gone.
+      allow create, update, delete: if isManager();
 
       match /chapters/{chapter} {
+        // Erasing is possible only for a chapter that has been withdrawn.
+        function isWithdrawn() {
+          return get(/databases/$(database)/documents/books/$(book)/chapters/$(chapter)).data.withdrawn == true;
+        }
+
         allow read: if isManager() || (isEditor() && resource.data.withdrawn == false);
         allow create, update: if isManager();
+        allow delete: if isManager() && resource.data.withdrawn == true;
 
         // The full text, hidden notes included.
         match /private/{item} {
           allow read, create, update: if isManager();
+          allow delete: if isManager() && isWithdrawn();
         }
 
         match /comments/{comment} {
@@ -57,6 +65,7 @@ service cloud.firestore {
           }
 
           allow read: if isManager() || (isEditor() && parentChapter().withdrawn == false);
+          allow delete: if isManager() && isWithdrawn();
 
           allow create: if isEditor() && isOpen() && isNew(request.resource.data);
           function isNew(c) {

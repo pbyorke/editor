@@ -2,7 +2,7 @@
 import { startFirebase, isLocal } from './firebase.js';
 import { createStore } from './store.js';
 import { createHistory } from './lib/history.js';
-import { putOut, takeBack, changeDate, withdrawChapter } from './lib/flows.js';
+import { putOut, takeBack, changeDate, withdrawChapter, removeChapter } from './lib/flows.js';
 import { offerFiles } from './lib/chapter-file.js';
 import { stripComments } from './lib/comment-file.js';
 import { closingInstant, formatClosing, formatStamp, isOpen } from './lib/dates.js';
@@ -197,7 +197,17 @@ async function showManager(user) {
       const chapters = await store.listChapters(book.id, { all: true });
       const selected = new Map();
       const rows = await Promise.all(chapters.map(async chapter => {
-        if (chapter.withdrawn) return h('li', {}, h('span', { class: 'name' }, chapter.title), h('span', { class: 'quiet' }, 'Withdrawn'));
+        if (chapter.withdrawn) {
+          return h('li', {},
+            h('span', { class: 'name' }, chapter.title),
+            h('span', { class: 'quiet' }, 'Withdrawn'),
+            button('Remove', act(async () => {
+              if (!confirm(`Remove ${chapter.title} for good? Its comments are erased from the app. Your GitHub history keeps what was saved there.`)) return;
+              await removeChapter(deps(), { bookId: book.id, chId: chapter.id });
+              report(`Removed ${chapter.title}.`);
+            })),
+          );
+        }
         // Withdrawing needs no records at all; the figure shown leaves out deleted ones.
         const [records, count] = await Promise.all([
           store.countAll(book.id, chapter.id, chapter.round), store.countShown(book.id, chapter.id, chapter.round),
