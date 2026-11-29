@@ -90,6 +90,9 @@ test('editing, deleting and counting', async () => {
   await ann.deleteComment('my-book', 'ch-01', 'one');
   assert.deepEqual([(await comments())[0].deleted, (await comments())[0].body], [true, '']);
   assert.equal(await ann.countAll('my-book', 'ch-01', 1), 1);
+  assert.equal(await ann.countShown('my-book', 'ch-01', 1), 0);
+  await ann.addComment('my-book', 'ch-01', 'two', say());
+  assert.equal(await ann.countShown('my-book', 'ch-01', 1), 1);
 });
 test('watching shows new comments with a time at once', async () => {
   await publish(); await ann.join('ann', code);

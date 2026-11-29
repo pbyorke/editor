@@ -68,6 +68,11 @@ export function createStore(db, fs) {
       fs.updateDoc(commentAt(bookId, chId, id), { body: '', deleted: true, updated: fs.serverTimestamp() }),
 
     // Shared
+    /** Comments a reader can see: deleted ones are not counted. */
+    async countShown(bookId, chId, round) {
+      const shown = fs.query(roundQuery(bookId, chId, round), fs.where('deleted', '==', false));
+      return (await fs.getCountFromServer(shown)).data().count;
+    },
     async countAll(bookId, chId, round) {
       return (await fs.getCountFromServer(roundQuery(bookId, chId, round))).data().count;
     },

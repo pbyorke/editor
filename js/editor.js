@@ -74,7 +74,7 @@ async function showList() {
   const sections = await Promise.all(books.map(async book => {
     const chapters = await store.listChapters(book.id);
     const rows = await Promise.all(chapters.map(async chapter => {
-      const count = await store.countAll(book.id, chapter.id, chapter.round);
+      const count = await store.countShown(book.id, chapter.id, chapter.round);
       const open = isOpen(chapter.closesAt, new Date());
       return h('li', {},
         h('span', { class: 'name' }, chapter.title),

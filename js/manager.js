@@ -1,0 +1,291 @@
+// Pete's page: put chapters out, take them back, clean files, manage editors' links.
+import { startFirebase, isLocal } from './firebase.js';
+import { createStore } from './store.js';
+import { createHistory } from './lib/history.js';
+import { putOut, takeBack, changeDate, withdrawChapter } from './lib/flows.js';
+import { offerFiles } from './lib/chapter-file.js';
+import { stripComments } from './lib/comment-file.js';
+import { closingInstant, formatClosing, formatStamp, isOpen } from './lib/dates.js';
+import { newCode, newEditorId, linkFor, cleanName } from './lib/links.js';
+import { safeStorage } from './lib/safe-storage.js';
+import { h } from './ui/dom.js';
+import { download, readText } from './ui/download.js';
+
+const KEY = 'editor.githubKey';
+const REASONS = {
+  'open': 'This chapter is still open. Close it first.',
+  'not-taken-back': 'Take back the last round’s comments first.',
+  'no-number': 'It needs a chapter number.',
+  'no-title': 'It needs a title.',
+  'no-book': 'Type a book title.',
+  'reserved-marks': 'The text itself contains ⟦ or ⟧.',
+  'past-date': 'Choose a closing date that has not passed.',
+};
+const fakeHistory = isLocal() && new URLSearchParams(location.search).get('history') === 'fake';
+
+const main = document.getElementById('main');
+const who = document.getElementById('who');
+const storage = safeStorage();
+let store, auth, authFns;
+
+const button = (label, action, fill = false) => h('button', { type: 'button', class: fill ? 'button fill' : 'button', onclick: action }, label);
+const notice = (...content) => main.replaceChildren(h('div', { class: 'notice' }, ...content));
+const day = date => formatStamp(date).slice(0, 10);
+const comments = n => (n === 0 ? 'no comments' : `${n} comment${n === 1 ? '' : 's'}`);
+
+start().catch(error => {
+  console.error(error);
+  notice(h('p', {}, error.message === 'The app is not set up yet.' ? error.message : 'Could not load. Check your connection.'), button('Try again', () => location.reload()));
+});
+
+async function start() {
+  notice(h('p', {}, 'Loading…'));
+  const firebase = await startFirebase('manager');
+  ({ auth, authFns } = firebase);
+  store = createStore(firebase.db, firebase.fs);
+  authFns.onAuthStateChanged(auth, user => {
+    who.replaceChildren(user ? button('Sign out', () => authFns.signOut(auth)) : '');
+    (user ? showManager(user) : showSignIn()).catch(error => {
+      console.error(error);
+      notice(h('p', {}, 'Could not load. Check your connection.'), button('Try again', () => location.reload()));
+    });
+  });
+}
+
+async function showSignIn() {
+  const problem = h('p', { class: 'warning' });
+  notice(
+    h('p', {}, 'Sign in to manage your books.'),
+    button('Sign in with Google', () => authFns.signInWithPopup(auth, new authFns.GoogleAuthProvider())
+      .catch(error => { problem.textContent = `Could not sign in (${error.code ?? error.message}).`; }), true),
+    problem,
+  );
+}
+
+async function showManager(user) {
+  notice(h('p', {}, 'Loading…'));
+  if (!(await store.isManager())) {
+    return notice(
+      h('h2', {}, 'Not allowed'),
+      h('p', {}, 'This account is not the manager. Your user ID is:'),
+      h('input', { readOnly: true, value: user.uid, onfocus: event => event.target.select() }),
+    );
+  }
+
+  const history = () => (fakeHistory ? memoryHistory : createHistory({ token: storage.get(KEY) }));
+  const deps = () => ({ store, history: history(), now: () => new Date() });
+  const log = h('ul', { class: 'log', role: 'status' });
+  const report = (text, bad = false) => { log.prepend(h('li', { class: bad ? 'warning' : '' }, text)); };
+  /** Runs an action, shows any failure in plain words, then redraws the lists. */
+  const act = action => async event => {
+    const pressed = event?.currentTarget;
+    if (pressed) pressed.disabled = true;
+    try { await action(); } catch (error) { console.error(error); report(error.message, true); }
+    if (pressed) pressed.disabled = false;
+    await Promise.all([drawChapters(), drawEditors()]).catch(error => report(error.message, true));
+  };
+
+  const keyBox = h('section');
+  const putBox = h('section');
+  const chapterBox = h('section');
+  const cleanBox = h('section');
+  const editorBox = h('section');
+  main.replaceChildren(log, keyBox, putBox, chapterBox, cleanBox, editorBox);
+
+  // The GitHub key stays in this browser.
+  function drawKey() {
+    if (fakeHistory) return keyBox.replaceChildren(h('p', { class: 'warning' }, 'Practice mode: nothing is saved to GitHub.'));
+    const field = h('input', { type: 'password', autocomplete: 'off', placeholder: 'GitHub key', 'aria-label': 'GitHub key' });
+    keyBox.replaceChildren(h('h2', {}, 'GitHub key'), storage.get(KEY)
+      ? h('div', { class: 'panel actions' }, h('span', { class: 'name' }, 'A key is saved in this browser.'),
+        button('Check it', act(async () => { await history().check(); report('The key works and editor-books is private.'); })),
+        button('Forget key', () => { storage.remove(KEY); drawKey(); }))
+      : h('div', { class: 'panel actions' }, field, button('Save key', act(async () => {
+        const token = field.value.trim();
+        if (!token) return;
+        await createHistory({ token }).check();
+        storage.set(KEY, token);
+        report('The key works and is saved in this browser.');
+        drawKey();
+      }), true)));
+  }
+
+  // Putting out.
+  let chosen = [];
+  const bookSelect = h('select', { 'aria-label': 'Book', onchange: () => { newBook.hidden = bookSelect.value !== ''; } });
+  const newBook = h('input', { placeholder: 'New book title', 'aria-label': 'New book title' });
+  const closes = h('input', { type: 'date', value: day(new Date(Date.now() + 7 * 86400000)), 'aria-label': 'Close on' });
+  const offered = h('ul', { class: 'rows', hidden: true });
+  const choose = async event => {
+    const files = await Promise.all([...event.target.files].map(async f => ({ name: f.name, text: await readText(f) })));
+    const found = offerFiles(files);
+    chosen = found.map(file => ({
+      file,
+      tick: h('input', { type: 'checkbox', checked: file.ticked, 'aria-label': `Put out ${file.name}` }),
+      number: h('input', { type: 'number', min: 0, step: 1, value: String(file.number), class: 'short', 'aria-label': 'Chapter number' }),
+      title: h('input', { value: file.title, 'aria-label': 'Chapter title' }),
+    }));
+    offered.hidden = !chosen.length;
+    offered.replaceChildren(...chosen.map(c => h('li', {}, c.tick, h('span', { class: 'name' }, c.file.name), c.number, c.title)));
+    const left = files.length - found.length;
+    if (left) report(`${left} file${left === 1 ? ' was' : 's were'} left out: only markdown files with a number in the name and a title are chapters.`);
+  };
+  putBox.replaceChildren(
+    h('h2', {}, 'Put chapters out'),
+    h('div', { class: 'panel stack' },
+      h('label', {}, 'Choose files', h('input', { type: 'file', multiple: true, accept: '.md,text/markdown', onchange: choose })),
+      h('label', {}, 'or a folder', h('input', { type: 'file', webkitdirectory: true, onchange: choose })),
+      offered,
+      h('label', {}, 'Book', bookSelect), newBook,
+      h('label', {}, 'Close on', closes),
+      h('div', {}, button('Put out', act(async () => {
+        const picked = chosen.filter(c => c.tick.checked);
+        if (!picked.length) throw new Error('Tick at least one file.');
+        const numbers = picked.map(c => Number(c.number.value));
+        if (new Set(numbers).size !== numbers.length) throw new Error('Two ticked files have the same chapter number.');
+        const bookTitle = bookSelect.value || newBook.value;
+        const closesAt = closingInstant(closes.value);
+        for (const c of picked) {
+          const input = { bookTitle, closesAt, fileName: c.file.name, source: c.file.text, title: c.title.value, number: c.number.value === '' ? NaN : Number(c.number.value) };
+          try {
+            let result = await putOut(deps(), input);
+            if (result.status === 'confirm-strip') {
+              const what = result.boxes ? `${result.boxes} comment box${result.boxes === 1 ? '' : 'es'}` : 'comment marks';
+              if (!confirm(`${c.file.name} still has ${what}. Remove and put it out?`)) { report(`${c.file.name}: not put out.`); continue; }
+              result = await putOut(deps(), { ...input, confirmStrip: true });
+            }
+            if (result.status === 'done') {
+              c.tick.checked = false;
+              report(`${c.file.name}: put out (round ${result.round}).`);
+            } else report(`${c.file.name}: ${REASONS[result.reason]}`, true);
+          } catch (error) {
+            console.error(error);
+            report(`${c.file.name}: ${error.message}`, true);
+          }
+        }
+      }), true)),
+    ),
+  );
+
+  async function drawChapters() {
+    const books = await store.listBooks();
+    const current = bookSelect.value;
+    bookSelect.replaceChildren(...books.map(b => h('option', { value: b.title }, b.title)), h('option', { value: '' }, 'New book…'));
+    bookSelect.value = books.some(b => b.title === current) ? current : books[0]?.title ?? '';
+    newBook.hidden = bookSelect.value !== '';
+
+    const sections = await Promise.all(books.map(async book => {
+      const chapters = await store.listChapters(book.id, { all: true });
+      const selected = new Map();
+      const rows = await Promise.all(chapters.map(async chapter => {
+        if (chapter.withdrawn) return h('li', {}, h('span', { class: 'name' }, chapter.title), h('span', { class: 'quiet' }, 'Withdrawn'));
+        // Withdrawing needs no records at all; the figure shown leaves out deleted ones.
+        const [records, count] = await Promise.all([
+          store.countAll(book.id, chapter.id, chapter.round), store.countShown(book.id, chapter.id, chapter.round),
+        ]);
+        const open = isOpen(chapter.closesAt, new Date());
+        const where = { bookId: book.id, chId: chapter.id, bookTitle: book.title };
+        const date = h('input', { type: 'date', class: 'date', value: day(open ? chapter.closesAt : new Date(Date.now() + 7 * 86400000)), 'aria-label': 'New closing date' });
+        const tick = open ? null : h('input', { type: 'checkbox', 'aria-label': `Select ${chapter.title}` });
+        if (tick) selected.set(tick, where);
+        return h('li', {},
+          tick,
+          h('span', { class: 'name' }, chapter.title),
+          h('span', { class: open ? 'open' : 'quiet' },
+            `${open ? 'Open until' : 'Closed'} ${formatClosing(chapter.closesAt)} · ${comments(count)}${!open && chapter.takenBack ? ' · taken back' : ''}`),
+          h('span', { class: 'actions' },
+            open ? button('Close now', act(() => changeDate(deps(), { ...where, closesAt: new Date() })))
+              : button('Take back (download)', act(async () => download([toFile(await takeBack(deps(), where))], 'comments')), true),
+            date,
+            button(open ? 'Change date' : 'Reopen', act(async () => {
+              const closesAt = closingInstant(date.value);
+              if (closesAt <= new Date()) throw new Error(REASONS['past-date']);
+              await changeDate(deps(), { ...where, closesAt });
+            })),
+            button('Clean copy', act(async () => download([{ name: chapter.fileName, text: await store.getSource(book.id, chapter.id) }], 'clean'))),
+            records === 0 ? button('Withdraw', act(async () => {
+              if (confirm(`Withdraw ${chapter.title}? Editors will no longer see it.`)) await withdrawChapter(deps(), where);
+            })) : null,
+          ),
+        );
+      }));
+      return h('div', {}, h('h3', {}, book.title), h('ul', { class: 'rows' }, rows),
+        selected.size > 1 ? h('p', {}, button('Take back the selected chapters', act(async () => {
+          const files = [];
+          for (const [tick, where] of selected) {
+            if (!tick.checked) continue;
+            try { files.push(toFile(await takeBack(deps(), where))); } catch (error) { report(`${where.chId}: ${error.message}`, true); }
+          }
+          if (!files.length) throw new Error('Nothing was taken back. Tick the chapters first.');
+          download(files, 'comments');
+        }))) : null);
+    }));
+    chapterBox.replaceChildren(h('h2', {}, 'Chapters'), ...(sections.length ? sections : [h('p', { class: 'quiet' }, 'Nothing has been put out yet.')]));
+  }
+
+  cleanBox.replaceChildren(
+    h('h2', {}, 'Clean files'),
+    h('div', { class: 'panel stack' },
+      h('label', {}, 'Choose files to remove comments from. Your originals are not changed.',
+        h('input', {
+          type: 'file', multiple: true, accept: '.md,text/markdown', onchange: async event => {
+            const picker = event.target;
+            const files = await Promise.all([...picker.files].map(async f => ({ name: f.name, text: stripComments(await readText(f)) })));
+            download(files, 'clean');
+            report(`${files.length} clean file${files.length === 1 ? '' : 's'} downloaded.`);
+            picker.value = '';
+          },
+        })),
+    ),
+  );
+
+  const nameField = h('input', { placeholder: 'Display name', maxLength: 60, 'aria-label': 'Display name' });
+  const editorList = h('ul', { class: 'rows' });
+  editorBox.replaceChildren(
+    h('h2', {}, 'Editors'), editorList,
+    h('div', { class: 'panel actions' }, nameField, button('Make a link', act(async () => {
+      const displayName = cleanName(nameField.value);
+      if (!displayName) throw new Error('Type a display name.');
+      const taken = (await store.listInvites()).some(i => !i.cancelled && i.displayName === displayName);
+      if (taken && !confirm(`${displayName} already has a link. Make another?`)) return;
+      await store.createInvite({ code: newCode(), editorId: newEditorId(), displayName });
+      nameField.value = '';
+    }), true)),
+  );
+
+  async function drawEditors() {
+    const invites = await store.listInvites();
+    const base = new URL('./', location.href).href;
+    editorList.replaceChildren(...invites.map(invite => {
+      if (invite.cancelled) return h('li', {}, h('span', { class: 'name' }, invite.displayName), h('span', { class: 'quiet' }, 'Cancelled'));
+      const link = h('input', { readOnly: true, value: linkFor(base, invite.code), 'aria-label': `Link for ${invite.displayName}`, onfocus: event => event.target.select() });
+      return h('li', {},
+        h('span', { class: 'name' }, invite.displayName), link,
+        h('span', { class: 'actions' },
+          button('Copy link', async () => {
+            try { await navigator.clipboard.writeText(link.value); report(`Link for ${invite.displayName} copied.`); } catch { link.focus(); report('Select the link and copy it.'); }
+          }),
+          button('Cancel link', act(async () => {
+            if (confirm(`Cancel the link for ${invite.displayName}? It stops working at once.`)) await store.cancelInvite(invite.code);
+          })),
+        ),
+      );
+    }));
+  }
+
+  drawKey();
+  await Promise.all([drawChapters(), drawEditors()]);
+}
+
+const toFile = ({ fileName, text }) => ({ name: fileName, text });
+
+// Used only in practice mode on this computer.
+const saved = new Map();
+const memoryHistory = {
+  async check() {},
+  async save(path, content) {
+    const committed = saved.get(path) !== content;
+    saved.set(path, content);
+    return { committed };
+  },
+};
