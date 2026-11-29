@@ -2,18 +2,28 @@
 
 const blank = s => s.replace(/[^\r\n]/g, ' ');
 
-/** Front matter and %% hidden notes %% become spaces, so nothing moves. */
-export function maskHidden(source) {
-  let text = source.replace(/^---\r?\n(?:[\s\S]*?\r?\n)?---(?=\r?\n|$)/, blank);
+const FRONT_MATTER = /^---\r?\n(?:[\s\S]*?\r?\n)?---(?=\r?\n|$)/;
+
+/** The [from, to) ranges of %% hidden notes %%. An unclosed note runs to the end. */
+export function noteRanges(source) {
+  const text = source.replace(FRONT_MATTER, blank);
+  const ranges = [];
   let from = 0;
   for (;;) {
     const open = text.indexOf('%%', from);
-    if (open < 0) return text;
+    if (open < 0) return ranges;
     const close = text.indexOf('%%', open + 2);
-    const end = close < 0 ? text.length : close + 2;
-    text = text.slice(0, open) + blank(text.slice(open, end)) + text.slice(end);
-    from = end;
+    from = close < 0 ? text.length : close + 2;
+    ranges.push([open, from]);
   }
+}
+
+/** Front matter and %% hidden notes %% become spaces, so nothing moves. */
+export function maskHidden(source) {
+  return noteRanges(source).reduce(
+    (text, [from, to]) => text.slice(0, from) + blank(text.slice(from, to)) + text.slice(to),
+    source.replace(FRONT_MATTER, blank),
+  );
 }
 
 const HEADING = /^ {0,3}(#{1,6})[ \t]+/;
