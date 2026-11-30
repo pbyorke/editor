@@ -18,3 +18,6 @@ export function threadsBy(threads, editorId) {
   const own = c => c.editorId === editorId && !c.deleted;
   return threads.filter(t => own(t.root) || t.replies.some(own));
 }
+
+/** The thread in which a comment appears, itself or as a reply. */
+export const threadWith = (threads, id) => threads.find(t => t.root.id === id || t.replies.some(r => r.id === id));

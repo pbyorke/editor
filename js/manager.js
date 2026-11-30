@@ -13,6 +13,7 @@ import { buildThreads } from './lib/threads.js';
 import { excerpt } from './lib/excerpt.js';
 import { h } from './ui/dom.js';
 import { popup } from './ui/popup.js';
+import { pageBusy } from './ui/busy-view.js';
 import { renderComments } from './ui/comments-view.js';
 import { download, readText } from './ui/download.js';
 
@@ -32,6 +33,7 @@ const NO_KEY = 'No GitHub key is saved in this browser. Save one under “GitHub
 const main = document.getElementById('main');
 const who = document.getElementById('who');
 const storage = safeStorage();
+const busy = pageBusy();
 let store, auth, authFns;
 
 const button = (label, action, fill = false) => h('button', { type: 'button', class: fill ? 'button fill' : 'button', onclick: action }, label);
@@ -46,9 +48,10 @@ start().catch(error => {
 
 async function start() {
   notice(h('p', {}, 'Loading…'));
-  const firebase = await startFirebase('manager');
+  const firebase = await busy.track(startFirebase('manager'));
   ({ auth, authFns } = firebase);
-  store = createStore(firebase.db, firebase.fs);
+  store = busy.wrap(createStore(firebase.db, firebase.fs));
+  busy.track(auth.authStateReady());
   authFns.onAuthStateChanged(auth, user => {
     who.replaceChildren(user ? button('Sign out', () => authFns.signOut(auth)) : '');
     (user ? showManager(user) : showSignIn()).catch(error => {
@@ -78,7 +81,8 @@ async function showManager(user) {
     );
   }
 
-  const history = () => (fakeHistory ? memoryHistory : createHistory({ token: storage.get(KEY) }));
+  const github = token => busy.wrap(createHistory({ token }));
+  const history = () => (fakeHistory ? busy.wrap(memoryHistory) : github(storage.get(KEY)));
   const deps = () => ({ store, history: history(), now: () => new Date() });
   const log = h('ul', { class: 'log', role: 'status' });
   /** Adds to the list at the top and shows a popup where Pete is looking. */
@@ -117,7 +121,7 @@ async function showManager(user) {
       : h('div', { class: 'panel actions' }, field, button('Save key', act(async () => {
         const token = field.value.trim();
         if (!token) return;
-        await createHistory({ token }).check();
+        await github(token).check();
         storage.set(KEY, token);
         report('The key works and is saved in this browser.');
         drawKey();

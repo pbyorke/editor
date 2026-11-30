@@ -17,8 +17,12 @@ ul.chapters, ul.rows { list-style: none; background: #fff; border: 1px solid #cc
 ul.chapters li, ul.rows li { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid #eee; }
 ul li:last-child { border-bottom: 0; }
 .name { flex: 1 1 200px; }
-.chapter-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
-.hint { background: #fffbe8; border: 1px solid #ecdfa9; border-radius: 6px; padding: 8px 12px; margin-bottom: 10px; font-size: .92rem; }
+.name a { color: #2f6fb0; display: inline-block; padding: 4px 0; }
+.chapter-head, .chapter-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+.chapter-foot { margin-top: 14px; }
+.pager { display: flex; align-items: center; gap: 12px; }
+.banner { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; background: #fffbe8; border: 1px solid #ecdfa9; border-radius: 6px; padding: 8px 12px; margin-bottom: 10px; box-shadow: 0 2px 6px rgb(0 0 0 / .08); }
+.hint { font-size: .92rem; color: #555; }
 .split { display: flex; gap: 18px; align-items: flex-start; }
 .text { flex: 1; min-width: 0; background: #fff; border: 1px solid #ccc8be; border-radius: 10px; padding: 26px 30px; font-family: Georgia, "Times New Roman", serif; font-size: 1.08rem; line-height: 1.75; overflow-wrap: break-word; }
 .text.commentable { cursor: text; }
@@ -33,7 +37,7 @@ button.num { position: relative; cursor: pointer; }
 button.num::after { content: ""; position: absolute; inset: -9px; } /* a bigger target for a finger */
 .mark.active, .card.active .num { background: #f0a500; }
 .caret { display: inline-block; width: 3px; height: 1.15em; background: #2f6fb0; vertical-align: text-bottom; margin: 0 1px; }
-aside { flex: 0 0 310px; position: sticky; top: 10px; max-height: calc(100vh - 20px); overflow: auto; }
+aside { flex: 0 0 310px; position: sticky; top: calc(var(--banner, 0px) + 10px); max-height: calc(100vh - var(--banner, 0px) - 20px); overflow: auto; }
 .choice { display: flex; margin-bottom: 10px; }
 .choice button { flex: 1; font: inherit; font-size: .85rem; border: 1px solid #2f6fb0; color: #2f6fb0; background: #fff; padding: 6px 8px; cursor: pointer; }
 .choice button:first-child { border-radius: 6px 0 0 6px; }
@@ -57,6 +61,21 @@ textarea, input, select { font: inherit; font-size: 16px; border: 1px solid #bbb
   aside { display: none; position: fixed; left: 0; right: 0; bottom: 0; top: auto; max-height: 65vh; background: #f8f6f1; border-top: 2px solid #ccc8be; padding: 8px 12px 20px; z-index: 2; }
   aside.shown { display: block; }
 }
+/* The scroll bar beside the text */
+.scrollbar { position: fixed; left: calc(var(--text-right, 0px) + 2px); width: 14px; z-index: 1; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
+.scrollbar::before, .scrollbar .handle { position: absolute; top: 0; left: 3px; width: 8px; border-radius: 4px; }
+.scrollbar::before { content: ""; bottom: 0; background: rgb(0 0 0 / .08); }
+.scrollbar .handle { display: block; background: #8a94a3; }
+.scrollbar:hover .handle, .scrollbar.held .handle { background: #2f6fb0; }
+@media (max-width: 760px) {
+  .scrollbar { left: auto; right: 0; width: 24px; }
+  .scrollbar::before, .scrollbar .handle { left: auto; right: 2px; width: 6px; }
+}
+/* Waiting on the network */
+.busy { position: fixed; left: 50%; transform: translateX(-50%); top: 8px; z-index: 6; display: flex; gap: 10px; align-items: center; background: #ffd75e; color: #000; border-radius: 999px; padding: 8px 18px; font-size: .92rem; font-weight: 600; box-shadow: 0 4px 16px rgb(0 0 0 / .3); white-space: nowrap; pointer-events: none; }
+.spinner { width: 16px; height: 16px; border: 3px solid rgb(0 0 0 / .2); border-top-color: #000; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
 /* Manager page */
 header .button { padding: 2px 10px; }
 section { margin-bottom: 12px; }

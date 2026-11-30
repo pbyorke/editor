@@ -25,8 +25,8 @@ export function renderComments(el, { threads, editorId, open, active, onReply, o
   ];
   el.replaceChildren(...threads.map(t => h('div', { class: t.number === active ? 'card active' : 'card', id: context ? undefined : `thread-${t.number}` },
     context ? h('div', { class: 'context' }, context(t)) : null,
-    entry(t.root, t.number),
-    t.replies.map(r => h('div', { class: 'reply' }, entry(r))),
+    h('div', { 'data-id': t.root.id }, entry(t.root, t.number)),
+    t.replies.map(r => h('div', { class: 'reply', 'data-id': r.id }, entry(r))),
     open ? link('Reply', () => onReply(t)) : null,
   )));
 }

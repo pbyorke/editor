@@ -5,11 +5,14 @@ import { codeFromHash } from './lib/links.js';
 import { safeStorage } from './lib/safe-storage.js';
 import { joinAsEditor } from './lib/session.js';
 import { formatClosing, isOpen } from './lib/dates.js';
-import { buildThreads, threadsBy } from './lib/threads.js';
+import { buildThreads, threadsBy, threadWith } from './lib/threads.js';
 import { draftKey, saveDraft, loadDraft, clearDraft } from './lib/drafts.js';
+import { neighbors, arrowStep, chapterLabel, splitLabel } from './lib/navigation.js';
 import { h } from './ui/dom.js';
+import { pageBusy } from './ui/busy-view.js';
 import { renderChapter, positionFromPoint } from './ui/chapter-view.js';
 import { renderComments } from './ui/comments-view.js';
+import { createScrollBar } from './ui/scroll-bar.js';
 
 const NO_LINK = 'Please open the link you were sent.';
 const DEAD_LINK = 'This link no longer works.';
@@ -18,8 +21,10 @@ const CLOSED = 'This chapter has closed. Your text is still here to copy.';
 const main = document.getElementById('main');
 const who = document.getElementById('who');
 const storage = safeStorage();
+const busy = pageBusy();
 let store, me, leave = () => {};
 let mineOnly = false; // which comments are listed; kept from chapter to chapter
+const chapterLists = new Map(); // each book's chapters, as last fetched, for previous and next
 
 const message = (text, ...extra) => main.replaceChildren(h('div', { class: 'notice' }, h('p', {}, text), ...extra));
 const retry = () => h('button', { type: 'button', class: 'button', onclick: () => location.reload() }, 'Try again');
@@ -45,15 +50,15 @@ async function start() {
   const code = fromLink ?? storage.get('editor.code');
   if (!code) return message(NO_LINK);
   message('Loading…');
-  const { auth, db, fs, authFns } = await startFirebase('editor');
-  store = createStore(db, fs);
-  await auth.authStateReady();
-  const joined = await joinAsEditor({
+  const { auth, db, fs, authFns } = await busy.track(startFirebase('editor'));
+  store = busy.wrap(createStore(db, fs), ['watchChapter', 'watchComments']);
+  await busy.track(auth.authStateReady());
+  const joined = await busy.track(joinAsEditor({
     auth,
     signInAnonymously: () => authFns.signInAnonymously(auth),
     signOut: () => authFns.signOut(auth),
     join: uid => store.join(uid, code),
-  });
+  }));
   me = { ...joined, uid: auth.currentUser.uid, code };
   storage.set('editor.code', code);
   who.textContent = me.displayName;
@@ -63,7 +68,26 @@ async function start() {
 
 function go(search) {
   history.pushState(null, '', `${location.pathname}${search}${location.hash}`);
+  scrollTo(0, 0);
   route().catch(fail);
+}
+
+const chapterSearch = (bookId, chId) => `?book=${encodeURIComponent(bookId)}&chapter=${chId}`;
+const toChapter = (bookId, chId) => go(chapterSearch(bookId, chId));
+
+/** A chapter's name in the list, its "Chapter x:" a link to the same place as Read. */
+function chapterLink(bookId, chapter) {
+  const { lead, rest } = splitLabel(chapterLabel(chapter));
+  const link = h('a', {
+    href: `${location.pathname}${chapterSearch(bookId, chapter.id)}${location.hash}`,
+    onclick: event => {
+      // Held keys keep their usual meaning, such as opening a new tab.
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      toChapter(bookId, chapter.id);
+    },
+  }, lead);
+  return [link, rest];
 }
 
 async function route() {
@@ -80,14 +104,15 @@ async function showList() {
   const books = await store.listBooks();
   const sections = await Promise.all(books.map(async book => {
     const chapters = await store.listChapters(book.id);
+    chapterLists.set(book.id, chapters);
     const rows = await Promise.all(chapters.map(async chapter => {
       const count = await store.countShown(book.id, chapter.id, chapter.round);
       const open = isOpen(chapter.closesAt, new Date());
       return h('li', {},
-        h('span', { class: 'name' }, chapter.title),
+        h('span', { class: 'name' }, chapterLink(book.id, chapter)),
         h('span', { class: open ? 'open' : 'quiet' },
           `${open ? `Open until ${formatClosing(chapter.closesAt)}` : 'Closed, reading only'} · ${count === 0 ? 'no comments yet' : `${count} comment${count === 1 ? '' : 's'}`}`),
-        h('button', { type: 'button', class: open ? 'button fill' : 'button', onclick: () => go(`?book=${encodeURIComponent(book.id)}&chapter=${chapter.id}`) }, 'Read'),
+        h('button', { type: 'button', class: open ? 'button fill' : 'button', onclick: () => toChapter(book.id, chapter.id) }, 'Read'),
       );
     }));
     return rows.length ? h('section', {}, h('h2', {}, book.title), h('ul', { class: 'chapters' }, rows)) : null;
@@ -101,10 +126,14 @@ function showChapter(bookId, chId) {
   let chapter = null, comments = [], loaded = false;
   let pending = null, active = null, draft = null, saving = false, restored = false;
   let stopComments = () => {}, watchedRound = null;
+  let reveal = null; // a comment just saved, still to be brought into view
 
   const status = h('span', { class: 'quiet' });
   const text = h('article', { class: 'text' });
-  const hint = h('p', { class: 'hint', hidden: true }, 'To comment, click or tap a spot in the text, then choose “+ Comment”.');
+  const hint = h('span', { class: 'hint', hidden: true }, 'To comment, click or tap a spot in the text, then choose “+ Comment”.');
+  const label = h('strong');
+  // The bar that stays at the top while the text scrolls.
+  const banner = h('div', { class: 'banner', hidden: true }, label, hint);
   const list = h('div', { id: 'comments' });
   const field = h('textarea', { maxLength: 2000, rows: 4, 'aria-label': 'Your comment', oninput: () => { draft.body = field.value; saveDraft(storage, key, draft); } });
   const fieldTitle = h('strong');
@@ -122,12 +151,59 @@ function showChapter(bookId, chId) {
   const filter = h('div', { class: 'choice', role: 'group', 'aria-label': 'Which comments to list' }, allChoice, mineChoice);
   const side = h('aside', {}, h('button', { type: 'button', class: 'link close-side', onclick: () => side.classList.remove('shown') }, 'Close'), old, composer, filter, list);
 
+  // Previous and next, shown above the text and again below it.
+  let around = neighbors([], chId);
+  const pagers = [0, 1].map(() => {
+    const arrow = (label, way) => h('button', { type: 'button', class: 'button', disabled: true, onclick: () => step(way) }, label);
+    const previous = arrow('← Previous', 'previous'), next = arrow('Next →', 'next');
+    const place = h('span', { class: 'quiet' });
+    return { previous, next, place, el: h('nav', { class: 'pager', 'aria-label': 'Chapters' }, previous, place, next) };
+  });
+  const step = way => around[way] && toChapter(bookId, around[way].id);
+  const showNeighbors = chapters => {
+    around = neighbors(chapters, chId);
+    for (const pager of pagers) {
+      pager.place.textContent = around.place;
+      for (const way of ['previous', 'next']) {
+        pager[way].disabled = !around[way];
+        pager[way].title = around[way]?.title ?? '';
+      }
+    }
+  };
+  const toList = () => h('button', { type: 'button', class: 'link', onclick: () => go('') }, '‹ Chapters');
+  const toTop = h('button', { type: 'button', class: 'link', onclick: () => scrollTo({ top: 0, behavior: 'smooth' }) }, '↑ Top');
+
+  const scrollBar = createScrollBar(text, banner);
+
   main.replaceChildren(
-    h('div', { class: 'chapter-head' }, h('button', { type: 'button', class: 'link', onclick: () => go('') }, '‹ Chapters'), status, showAll),
-    hint,
+    h('div', { class: 'chapter-head' }, toList(), pagers[0].el, status, showAll),
+    banner,
     h('div', { class: 'split' }, text, side),
+    h('div', { class: 'chapter-foot' }, toList(), pagers[1].el, toTop),
     spotBar,
+    scrollBar.el,
   );
+
+  // The comments column stays below the bar, however tall the bar is.
+  const sizing = new ResizeObserver(() => main.style.setProperty('--banner', `${banner.offsetHeight}px`));
+  sizing.observe(banner);
+
+  // The arrow keys do the same, unless a comment is being written.
+  const onKey = event => {
+    const way = composer.hidden ? arrowStep(event) : 0;
+    if (way) step(way < 0 ? 'previous' : 'next');
+  };
+  addEventListener('keydown', onKey);
+  let left = false;
+  const known = chapterLists.get(bookId);
+  if (known?.some(c => c.id === chId)) showNeighbors(known);
+  else {
+    // Without the list the chapter can still be read; the arrows just stay off.
+    store.listChapters(bookId).then(chapters => {
+      chapterLists.set(bookId, chapters);
+      if (!left) showNeighbors(chapters);
+    }).catch(error => console.error(error));
+  }
 
   text.addEventListener('click', event => {
     if (!chapter || !isOpen(chapter.closesAt, new Date()) || !composer.hidden) return;
@@ -164,7 +240,7 @@ function showChapter(bookId, chId) {
   }, lost);
 
   const timer = setInterval(() => chapter && draw(), 15000);
-  leave = () => { stopChapter(); stopComments(); clearInterval(timer); };
+  leave = () => { left = true; scrollBar.remove(); sizing.disconnect(); removeEventListener('keydown', onKey); stopChapter(); stopComments(); clearInterval(timer); };
 
   function draw() {
     if (!chapter) return;
@@ -172,6 +248,8 @@ function showChapter(bookId, chId) {
     const threads = buildThreads(comments);
     status.textContent = open ? `Open until ${formatClosing(chapter.closesAt)}` : 'Closed, reading only';
     if (!open) pending = null;
+    const saved = threadWith(threads, reveal);
+    if (saved) active = saved.number;
     renderChapter(text, chapter.text, threads, {
       pending: composer.hidden ? pending : draft?.parent === null ? draft.position : null,
       active,
@@ -186,9 +264,11 @@ function showChapter(bookId, chId) {
     });
     text.classList.toggle('commentable', open);
     hint.hidden = !open;
+    label.textContent = chapterLabel(chapter);
+    banner.hidden = false;
     renderComments(list, {
       threads: mineOnly ? threadsBy(threads, me.editorId) : threads, editorId: me.editorId, open, active,
-      empty: mineOnly ? 'You have no comments in this chapter yet.' : undefined,
+      empty: !loaded ? 'Loading comments…' : mineOnly ? 'You have no comments in this chapter yet.' : undefined,
       // On a phone the list covers the text, so it is put away first.
       onShow: number => { active = number; side.classList.remove('shown'); draw(); text.querySelector('.mark.active')?.scrollIntoView({ block: 'center' }); },
       onReply: thread => compose({ parent: thread.root.id, position: thread.position }),
@@ -209,6 +289,18 @@ function showChapter(bookId, chId) {
       saveButton.textContent = saving ? 'Saving…' : 'Save';
       if (!open) note.textContent = CLOSED;
     }
+    if (saved) showSaved();
+  }
+
+  /** Scrolls the list to the comment just saved, once it is there. */
+  function showSaved() {
+    const entry = [...list.querySelectorAll('[data-id]')].find(el => el.dataset.id === reveal);
+    if (!entry) return;
+    reveal = null;
+    // A comment is shown with its whole box, if that fits; a reply by itself.
+    const card = entry.closest('.card');
+    const whole = !entry.classList.contains('reply') && card.offsetHeight <= side.clientHeight;
+    (whole ? card : entry).scrollIntoView({ block: 'nearest' });
   }
 
   function openComposer() {
@@ -228,12 +320,14 @@ function showChapter(bookId, chId) {
     field.focus();
   }
 
-  function finish() {
+  /** Closes the comment box. After a save the list stays open, showing what was saved. */
+  function finish(savedId = null) {
     clearDraft(storage, key);
     draft = null;
     pending = null;
     composer.hidden = true;
-    side.classList.remove('shown');
+    reveal = savedId;
+    if (savedId === null) side.classList.remove('shown');
     draw();
   }
 
@@ -281,7 +375,7 @@ function showChapter(bookId, chId) {
         });
       }
       saving = false;
-      finish();
+      finish(sending.id);
     } catch (error) {
       console.error(error);
       saving = false;

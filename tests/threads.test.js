@@ -1,10 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildThreads, threadsBy } from '../js/lib/threads.js';
+import { buildThreads, threadsBy, threadWith } from '../js/lib/threads.js';
 
 let tick = 0;
 const c = (id, position, editorId, extra = {}) =>
   ({ id, parent: null, position, editorId, name: editorId, body: id, created: new Date(++tick * 1000), deleted: false, ...extra });
+
+test('the thread holding a comment is found by the comment or by one of its replies', () => {
+  const threads = buildThreads([c('first', 1, 'bo'), c('second', 2, 'bo'), c('answer', 2, 'me', { parent: 'second' })]);
+  assert.equal(threadWith(threads, 'first').number, 1);
+  assert.equal(threadWith(threads, 'answer').number, 2);
+  assert.equal(threadWith(threads, 'missing'), undefined);
+  assert.equal(threadWith(threads, null), undefined);
+});
 
 test('my comments: those I wrote or replied to, whole, with their numbers unchanged', () => {
   const threads = buildThreads([
