@@ -3,7 +3,7 @@ import { startFirebase, isLocal } from './firebase.js';
 import { createStore } from './store.js';
 import { createHistory } from './lib/history.js';
 import { putOut, takeBack, changeDate, withdrawChapter, removeChapter } from './lib/flows.js';
-import { offerFiles } from './lib/chapter-file.js';
+import { offerFiles, shownName, markdownFiles } from './lib/chapter-file.js';
 import { stripComments } from './lib/comment-file.js';
 import { closingInstant, formatClosing, formatStamp, isOpen } from './lib/dates.js';
 import { newCode, newEditorId, linkFor, cleanName } from './lib/links.js';
@@ -135,23 +135,23 @@ async function showManager(user) {
   const closes = h('input', { type: 'date', value: day(new Date(Date.now() + 7 * 86400000)), 'aria-label': 'Close on' });
   const offered = h('ul', { class: 'rows', hidden: true });
   const choose = async event => {
-    const files = await Promise.all([...event.target.files].map(async f => ({ name: f.name, text: await readText(f) })));
+    const files = await Promise.all([...event.target.files].map(async f => ({ name: f.name, path: f.webkitRelativePath, text: await readText(f) })));
     const found = offerFiles(files);
     chosen = found.map(file => ({
       file,
-      tick: h('input', { type: 'checkbox', checked: file.ticked, 'aria-label': `Put out ${file.name}` }),
+      tick: h('input', { type: 'checkbox', checked: file.ticked, 'aria-label': `Put out ${shownName(file)}` }),
       number: h('input', { type: 'number', min: 0, step: 1, value: String(file.number), class: 'short', 'aria-label': 'Chapter number' }),
       title: h('input', { value: file.title, 'aria-label': 'Chapter title' }),
     }));
     offered.hidden = !chosen.length;
-    offered.replaceChildren(...chosen.map(c => h('li', {}, c.tick, h('span', { class: 'name' }, c.file.name), c.number, c.title)));
+    offered.replaceChildren(...chosen.map(c => h('li', {}, c.tick, h('span', { class: 'name' }, shownName(c.file)), c.number, c.title)));
     const left = files.length - found.length;
     if (left) report(`${left} file${left === 1 ? ' was' : 's were'} left out: only markdown files with a number in the name and a title are chapters.`);
   };
   putBox.replaceChildren(
     h('h2', {}, 'Put chapters out'),
     h('div', { class: 'panel stack' },
-      h('label', {}, 'Choose files', h('input', { type: 'file', multiple: true, accept: '.md,text/markdown', onchange: choose })),
+      h('label', {}, 'Choose files', h('input', { type: 'file', multiple: true, onchange: choose })),
       h('label', {}, 'or a folder', h('input', { type: 'file', webkitdirectory: true, onchange: choose })),
       offered,
       h('label', {}, 'Book', bookSelect), newBook,
@@ -166,20 +166,21 @@ async function showManager(user) {
         const closesAt = closingInstant(closes.value);
         for (const c of picked) {
           const input = { bookTitle, closesAt, fileName: c.file.name, source: c.file.text, title: c.title.value, number: c.number.value === '' ? NaN : Number(c.number.value) };
+          const named = shownName(c.file);
           try {
             let result = await putOut(deps(), input);
             if (result.status === 'confirm-strip') {
               const what = result.boxes ? `${result.boxes} comment box${result.boxes === 1 ? '' : 'es'}` : 'comment marks';
-              if (!confirm(`${c.file.name} still has ${what}. Remove and put it out?`)) { report(`${c.file.name}: not put out.`); continue; }
+              if (!confirm(`${named} still has ${what}. Remove and put it out?`)) { report(`${named}: not put out.`); continue; }
               result = await putOut(deps(), { ...input, confirmStrip: true });
             }
             if (result.status === 'done') {
               c.tick.checked = false;
-              report(`${c.file.name}: put out (round ${result.round}).`);
-            } else report(`${c.file.name}: ${REASONS[result.reason]}`, true);
+              report(`${named}: put out (round ${result.round}).`);
+            } else report(`${named}: ${REASONS[result.reason]}`, true);
           } catch (error) {
             console.error(error);
-            report(`${c.file.name}: ${error.message}`, true);
+            report(`${named}: ${error.message}`, true);
           }
         }
       }), true)),
@@ -306,11 +307,16 @@ async function showManager(user) {
     h('div', { class: 'panel stack' },
       h('label', {}, 'Choose files to remove comments from. Your originals are not changed.',
         h('input', {
-          type: 'file', multiple: true, accept: '.md,text/markdown', onchange: async event => {
+          type: 'file', multiple: true, onchange: async event => {
             const picker = event.target;
-            const files = await Promise.all([...picker.files].map(async f => ({ name: f.name, text: stripComments(await readText(f)) })));
-            download(files, 'clean');
-            report(`${files.length} clean file${files.length === 1 ? '' : 's'} downloaded.`);
+            const all = [...picker.files];
+            const files = await Promise.all(markdownFiles(all).map(async f => ({ name: f.name, text: stripComments(await readText(f)) })));
+            const left = all.length - files.length;
+            if (left) report(`${left} file${left === 1 ? ' was' : 's were'} left out: only markdown files can be cleaned.`, true);
+            if (files.length) {
+              download(files, 'clean');
+              report(`${files.length} clean file${files.length === 1 ? '' : 's'} downloaded.`);
+            }
             picker.value = '';
           },
         })),

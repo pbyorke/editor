@@ -12,13 +12,19 @@ export function readChapterFile(fileName, text) {
   };
 }
 
-/** The files worth offering, in name order. Files sharing a number start unticked. */
+/** With its folder, when it came from one, so same-named copies can be told apart. */
+export const shownName = file => file.path || file.name;
+
+/** The choosers offer every file, so the name is checked here. */
+export const markdownFiles = files => files.filter(f => /\.(md|markdown)$/i.test(f.name));
+
+/** The files worth offering, folder by folder, in name order. Files sharing a number start unticked. */
 export function offerFiles(files) {
   const found = files
     .filter(f => f.name.endsWith('.md'))
     .map(f => ({ ...f, ...readChapterFile(f.name, f.text) }))
     .filter(f => f.number !== null && f.title !== null)
-    .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+    .sort((a, b) => shownName(a).localeCompare(shownName(b), 'en', { numeric: true }));
   return found.map(f => ({ ...f, ticked: found.filter(o => o.number === f.number).length === 1 }));
 }
 

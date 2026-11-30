@@ -88,6 +88,7 @@ input[type="checkbox"] { width: auto; }
 input.short { width: 5.5em; }
 input.date { width: auto; }
 .rows li > input:not([type="checkbox"]):not(.short) { flex: 2 1 220px; width: auto; }
+.rows .name { min-width: 0; overflow-wrap: anywhere; }
 .log { list-style: none; font-size: .92rem; }
 .log li { background: #fffbe8; border: 1px solid #ecdfa9; border-radius: 6px; padding: 7px 12px; margin-bottom: 6px; }
 /* Popups and the manager's comment view */
