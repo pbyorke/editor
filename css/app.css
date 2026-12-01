@@ -57,6 +57,7 @@ aside { flex: 0 0 310px; position: sticky; top: calc(var(--banner, 0px) + 10px);
 textarea, input, select { font: inherit; font-size: 16px; border: 1px solid #bbb; border-radius: 6px; padding: 8px; width: 100%; background: #fff; color: inherit; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .spotbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: 16px; background: #2f3b4a; color: #fff; border-radius: 10px; padding: 10px 14px; display: flex; gap: 16px; align-items: center; box-shadow: 0 4px 16px rgb(0 0 0 / .3); white-space: nowrap; }
+.spotbar .pilcrow { min-width: 44px; font-weight: 700; }
 .show-comments, .close-side { display: none; }
 @media (max-width: 760px) {
   main { padding: 10px; padding-bottom: 90px; }
@@ -65,6 +66,12 @@ textarea, input, select { font: inherit; font-size: 16px; border: 1px solid #bbb
   .show-comments, .close-side { display: inline-block; }
   aside { display: none; position: fixed; left: 0; right: 0; bottom: 0; top: auto; max-height: 65vh; background: #f8f6f1; border-top: 2px solid #ccc8be; padding: 8px 12px 20px; z-index: 2; }
   aside.shown { display: block; }
+}
+/* On a narrow phone, “Spot chosen” sits above the buttons so all of them fit. */
+@media (max-width: 420px) {
+  main { padding-bottom: 110px; }
+  .spotbar { display: grid; grid-template-columns: repeat(3, auto); gap: 6px 8px; width: max-content; padding: 8px 10px; text-align: center; }
+  .spotbar span { grid-column: 1 / -1; }
 }
 /* The scroll bar beside the text */
 .scrollbar { position: fixed; left: calc(var(--text-right, 0px) + 2px); width: 14px; z-index: 1; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }

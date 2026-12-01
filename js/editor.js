@@ -146,8 +146,9 @@ function showChapter(bookId, chId) {
   const composer = h('div', { class: 'composer', hidden: true }, fieldTitle, field, note, h('div', { class: 'actions' }, saveButton, cancelButton));
   const old = h('div', { class: 'composer', hidden: true });
   const spotButton = h('button', { type: 'button', class: 'button fill', onclick: () => compose({ parent: null, position: pending }) }, '+ Comment');
+  const spotParagraph = h('button', { type: 'button', class: 'button pilcrow', title: 'Add a ¶ comment here', 'aria-label': 'Add a ¶ comment here', onclick: () => paragraph() }, '¶');
   const spotCancel = h('button', { type: 'button', class: 'button', onclick: () => { pending = null; draw(); } }, 'Cancel');
-  const spotBar = h('div', { class: 'spotbar', hidden: true }, h('span', {}, 'Spot chosen'), spotButton, spotCancel);
+  const spotBar = h('div', { class: 'spotbar', hidden: true }, h('span', {}, 'Spot chosen'), spotButton, spotParagraph, spotCancel);
   const showAll = h('button', { type: 'button', class: 'button show-comments', onclick: () => side.classList.toggle('shown') }, 'Comments');
   const choice = (label, value) => h('button', { type: 'button', onclick: () => { mineOnly = value; draw(); } }, label);
   const allChoice = choice('All comments', false), mineChoice = choice('My comments', true);
@@ -333,6 +334,15 @@ function showChapter(bookId, chId) {
     draft = { round: chapter.round, id: id ?? store.newCommentId(bookId, chId), parent, position, body, edit };
     openComposer();
     field.focus();
+  }
+
+  /** One tap: a comment that is only a paragraph mark, saved as a typed one is. */
+  function paragraph() {
+    if (saving) return;
+    draft = { round: chapter.round, id: store.newCommentId(bookId, chId), parent: null, position: pending, body: '¶', edit: false };
+    // Opened but not focused, so a phone's keyboard stays away.
+    openComposer();
+    save();
   }
 
   /** Closes the comment box. After a save the list stays open, showing what was saved. */
