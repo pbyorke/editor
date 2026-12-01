@@ -2,7 +2,7 @@
 import { startFirebase, isLocal } from './firebase.js';
 import { createStore } from './store.js';
 import { createHistory } from './lib/history.js';
-import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook } from './lib/flows.js';
+import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook, addDrawing, removeDrawing } from './lib/flows.js';
 import { offerFiles, shownName, markdownFiles } from './lib/chapter-file.js';
 import { stripComments } from './lib/comment-file.js';
 import { closingInstant, formatClosing, formatStamp, isOpen } from './lib/dates.js';
@@ -16,6 +16,8 @@ import { popup } from './ui/popup.js';
 import { pageBusy } from './ui/busy-view.js';
 import { renderComments } from './ui/comments-view.js';
 import { download, readText } from './ui/download.js';
+import { readDrawing, drawingImage } from './ui/drawing-view.js';
+import { drawingAlt } from './lib/drawing.js';
 
 const KEY = 'editor.githubKey';
 const REASONS = {
@@ -188,6 +190,46 @@ async function showManager(user) {
     ),
   );
 
+  // Drawings are large, so each is fetched once and kept until it is changed here.
+  const drawings = new Map();
+  const drawingKey = where => `${where.bookId}/${where.chId}`;
+  async function drawingLine(where, chapter) {
+    const key = drawingKey(where);
+    let failed = false;
+    if (!drawings.has(key)) {
+      try {
+        drawings.set(key, await store.getDrawing(where.bookId, where.chId));
+      } catch (error) {
+        console.error(error);
+        failed = true;
+      }
+    }
+    const drawing = drawings.get(key);
+    const picker = h('input', {
+      type: 'file', hidden: true, 'aria-label': `Drawing for ${chapter.title}`, onchange: act(async () => {
+        const file = picker.files[0];
+        if (!file) return;
+        await addDrawing(deps(), { ...where, drawing: await readDrawing(file) });
+        drawings.delete(key);
+        report(`Drawing saved for ${chapter.title}.`);
+      }),
+    });
+    const image = drawingImage(drawing, drawingAlt(chapter.number));
+    image?.classList.add('preview');
+    return h('div', { class: 'actions art' },
+      image,
+      failed ? h('span', { class: 'quiet' }, 'Its drawing could not be loaded.') : null,
+      button(drawing ? 'Replace drawing' : 'Add drawing', () => picker.click()),
+      drawing ? button('Remove drawing', act(async () => {
+        if (!confirm(`Remove the drawing from ${chapter.title}?`)) return;
+        await removeDrawing(deps(), where);
+        drawings.delete(key);
+        report(`Drawing removed from ${chapter.title}.`);
+      })) : null,
+      picker,
+    );
+  }
+
   async function drawChapters() {
     const books = await store.listBooks();
     const current = bookSelect.value;
@@ -210,6 +252,7 @@ async function showManager(user) {
             button('Remove', act(async () => {
               if (!confirm(`Remove ${chapter.title} for good? Its comments are erased from the app. Your GitHub history keeps what was saved there.`)) return;
               await removeChapter(deps(), { bookId: book.id, chId: chapter.id });
+              drawings.delete(`${book.id}/${chapter.id}`);
               report(`Removed ${chapter.title}.`);
             })),
           );
@@ -223,6 +266,7 @@ async function showManager(user) {
         const date = h('input', { type: 'date', class: 'date', value: day(open ? chapter.closesAt : new Date(Date.now() + 7 * 86400000)), 'aria-label': 'New closing date' });
         const tick = open ? null : h('input', { type: 'checkbox', 'aria-label': `Select ${chapter.title}` });
         if (tick) selected.set(tick, where);
+        const art = await drawingLine(where, chapter);
         // The comments, read only, under the chapter's line.
         const panel = h('div', { class: 'comments-panel', hidden: true });
         const read = count === 0 ? null : button(`Read comments (${count})`, async () => {
@@ -277,6 +321,7 @@ async function showManager(user) {
               if (confirm(`Withdraw ${chapter.title}? Editors will no longer see it.`)) await withdrawChapter(deps(), where);
             })) : null,
           ),
+          art,
           panel,
         );
       }));

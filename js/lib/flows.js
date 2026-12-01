@@ -80,6 +80,17 @@ export async function renameBook({ store }, { bookId, title }) {
   if (next !== book.title) await store.renameBook(bookId, next);
 }
 
+/** The drawing is kept apart from the text, so rounds and comments are untouched. */
+export async function addDrawing({ store }, { bookId, chId, drawing }) {
+  await mustFind(store, bookId, chId);
+  await store.putDrawing(bookId, chId, drawing);
+}
+
+export async function removeDrawing({ store }, { bookId, chId }) {
+  await mustFind(store, bookId, chId);
+  await store.removeDrawing(bookId, chId);
+}
+
 export async function changeDate({ store, now }, { bookId, chId, closesAt }) {
   const chapter = await mustFind(store, bookId, chId);
   const reopen = !isOpen(chapter.closesAt, now()) && isOpen(closesAt, now());

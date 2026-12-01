@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook } from '../js/lib/flows.js';
+import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook, addDrawing, removeDrawing } from '../js/lib/flows.js';
 
 // In-memory stand-ins that behave like the real store and history.
 function world() {
@@ -11,6 +11,8 @@ function world() {
     fail: false,
     async listBooks() { return [...books].map(([id, title]) => ({ id, title })); },
     async renameBook(b, title) { writes.push('rename'); books.set(b, title); },
+    async putDrawing(b, c, drawing) { writes.push(['drawing', key(b, c), drawing.image]); },
+    async removeDrawing(b, c) { writes.push(['no drawing', key(b, c)]); },
     async getChapter(b, c) { return chapters.get(key(b, c)) ?? null; },
     async getSource(b, c) { return sources.get(key(b, c)); },
     async getComments(b, c, round) { return comments.filter(x => x.key === key(b, c) && x.round === round); },
@@ -212,4 +214,20 @@ test('renaming needs a title that no other book has', async () => {
   assert.deepEqual(w.writes, []);
   await renameBook(w.deps, { bookId: 'my-book', title: 'MY BOOK' });
   assert.deepEqual(w.writes, ['rename']);
+});
+
+test('a drawing can be added to and removed from an open or a closed chapter', async () => {
+  const w = world(); await putOut(w.deps, input()); w.writes.length = 0; w.commits.length = 0;
+  await addDrawing(w.deps, { ...where, drawing: { image: 'one' } });
+  w.later(after);
+  await removeDrawing(w.deps, where);
+  assert.deepEqual(w.writes, [['drawing', 'my-book/ch-01', 'one'], ['no drawing', 'my-book/ch-01']]);
+  assert.deepEqual(w.commits, []);
+  assert.equal(w.chapters.get('my-book/ch-01').round, 1);
+});
+test('no drawing goes to a chapter that is missing or withdrawn', async () => {
+  const w = world(); await putOut(w.deps, input()); await withdrawChapter(w.deps, where); w.writes.length = 0;
+  await assert.rejects(addDrawing(w.deps, { ...where, drawing: { image: 'one' } }), /withdrawn/);
+  await assert.rejects(addDrawing(w.deps, { ...where, chId: 'ch-09', drawing: { image: 'one' } }), /not found/);
+  assert.deepEqual(w.writes, []);
 });

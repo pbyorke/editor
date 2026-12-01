@@ -51,6 +51,22 @@ service cloud.firestore {
         allow create, update: if isManager();
         allow delete: if isManager() && resource.data.withdrawn == true;
 
+        // The drawing at the head of a chapter: a small PNG or JPEG, kept as text.
+        match /art/heading {
+          function ofChapter() { return get(/databases/$(database)/documents/books/$(book)/chapters/$(chapter)).data; }
+          function isPicture(d) {
+            let fields = ['image', 'width', 'height', 'updated'];
+            return d.keys().hasOnly(fields) && d.keys().hasAll(fields)
+              && d.image is string && d.image.size() <= 716800
+              && d.image.matches('data:image/(png|jpeg);base64,[A-Za-z0-9+/=]+')
+              && d.width is int && d.height is int;
+          }
+
+          allow read: if isManager() || (isEditor() && ofChapter().withdrawn == false);
+          allow create, update: if isManager() && isPicture(request.resource.data);
+          allow delete: if isManager();
+        }
+
         // The full text, hidden notes included.
         match /private/{item} {
           allow read, create, update: if isManager();

@@ -13,6 +13,8 @@ import { pageBusy } from './ui/busy-view.js';
 import { renderChapter, positionFromPoint } from './ui/chapter-view.js';
 import { renderComments } from './ui/comments-view.js';
 import { createScrollBar } from './ui/scroll-bar.js';
+import { drawingImage } from './ui/drawing-view.js';
+import { drawingAlt } from './lib/drawing.js';
 
 const NO_LINK = 'Please open the link you were sent.';
 const DEAD_LINK = 'This link no longer works.';
@@ -127,6 +129,7 @@ function showChapter(bookId, chId) {
   let pending = null, active = null, draft = null, saving = false, restored = false;
   let stopComments = () => {}, watchedRound = null;
   let reveal = null; // a comment just saved, still to be brought into view
+  let art = null, figure = null; // the chapter's drawing, and its place in the page
 
   const status = h('span', { class: 'quiet' });
   const text = h('article', { class: 'text' });
@@ -205,7 +208,14 @@ function showChapter(bookId, chId) {
     }).catch(error => console.error(error));
   }
 
+  // Without its drawing the chapter can still be read.
+  store.getDrawing(bookId, chId).then(found => {
+    art = found;
+    if (!left && art) draw();
+  }).catch(error => console.error(error));
+
   text.addEventListener('click', event => {
+    if (event.target.closest('figure')) return;
     if (!chapter || !isOpen(chapter.closesAt, new Date()) || !composer.hidden) return;
     const position = positionFromPoint(text, event.clientX, event.clientY, chapter.text);
     if (position === null) return;
@@ -250,7 +260,12 @@ function showChapter(bookId, chId) {
     if (!open) pending = null;
     const saved = threadWith(threads, reveal);
     if (saved) active = saved.number;
+    if (art && !figure) {
+      const image = drawingImage(art, drawingAlt(chapter.number));
+      if (image) figure = h('figure', { class: 'drawing' }, image);
+    }
     renderChapter(text, chapter.text, threads, {
+      drawing: figure,
       pending: composer.hidden ? pending : draft?.parent === null ? draft.position : null,
       active,
       onMark: number => {

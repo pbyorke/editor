@@ -2,7 +2,7 @@
 import { parseBlocks, snapPosition } from '../lib/text.js';
 import { h } from './dom.js';
 
-export function renderChapter(el, text, threads, { pending = null, active = null, onMark = () => {} } = {}) {
+export function renderChapter(el, text, threads, { pending = null, active = null, onMark = () => {}, drawing = null } = {}) {
   const marks = threads.map(t => ({
     position: t.position,
     node: () => h('button', {
@@ -34,7 +34,8 @@ export function renderChapter(el, text, threads, { pending = null, active = null
     flush(block.end);
     return box;
   });
-  el.replaceChildren(...blocks);
+  // The drawing, when there is one, heads the chapter.
+  el.replaceChildren(...(drawing ? [drawing] : []), ...blocks);
 }
 
 function piece(span, from, to) {

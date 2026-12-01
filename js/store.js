@@ -4,6 +4,7 @@ export function createStore(db, fs) {
   const at = (...path) => fs.doc(db, ...path);
   const all = (...path) => fs.collection(db, ...path);
   const chapterAt = (b, c) => at('books', b, 'chapters', c);
+  const drawingAt = (bookId, chId) => at('books', bookId, 'chapters', chId, 'art', 'heading');
   const commentsOf = (b, c) => all('books', b, 'chapters', c, 'comments');
   const commentAt = (b, c, id) => at('books', b, 'chapters', c, 'comments', id);
   const roundQuery = (b, c, round) => fs.query(commentsOf(b, c), fs.where('round', '==', round));
@@ -101,6 +102,13 @@ export function createStore(db, fs) {
     async getComments(bookId, chId, round) {
       return (await fs.getDocsFromServer(roundQuery(bookId, chId, round))).docs.map(toComment);
     },
+    async getDrawing(bookId, chId) {
+      const snap = await fs.getDoc(drawingAt(bookId, chId));
+      return snap.exists() ? snap.data() : null;
+    },
+    putDrawing: (bookId, chId, { image, width, height }) =>
+      fs.setDoc(drawingAt(bookId, chId), { image, width, height, updated: fs.serverTimestamp() }),
+    removeDrawing: (bookId, chId) => fs.deleteDoc(drawingAt(bookId, chId)),
     renameBook: (bookId, title) => fs.updateDoc(at('books', bookId), { title }),
     async putChapter(bookId, bookTitle, chId, { id, ...chapter }, source) {
       const batch = fs.writeBatch(db);
@@ -128,6 +136,7 @@ export function createStore(db, fs) {
       }
       const last = fs.writeBatch(db);
       last.delete(at('books', bookId, 'chapters', chId, 'private', 'source'));
+      last.delete(drawingAt(bookId, chId));
       last.delete(chapterAt(bookId, chId));
       await last.commit();
     },

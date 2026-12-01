@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createStore } from '../../js/store.js';
-import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook } from '../../js/lib/flows.js';
+import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook, addDrawing, removeDrawing } from '../../js/lib/flows.js';
 
 const require = createRequire(`${process.env.HOME}/code-tools/editor/package.json`);
 const { initializeTestEnvironment } = require('@firebase/rules-unit-testing');
@@ -177,4 +177,48 @@ test('renaming a book keeps its chapters and comments; editors see the new title
   assert.equal((await comments()).length, 1);
   await assert.rejects(ann.renameBook('my-book', 'Hijacked'));
   assert.deepEqual(await manager.listBooks(), [{ id: 'my-book', title: 'New Name' }]);
+});
+
+const picture = (over = {}) => ({ image: 'data:image/png;base64,iVBORw0KGgo=', width: 8, height: 4, ...over });
+const drawing = () => ({ store: manager, now: () => new Date() });
+
+test('the manager adds a drawing; editors see it and cannot change it', async () => {
+  await publish(); await ann.join('ann', code);
+  assert.equal(await ann.getDrawing('my-book', 'ch-01'), null);
+  await addDrawing(drawing(), { ...where, drawing: picture() });
+  const seen = await ann.getDrawing('my-book', 'ch-01');
+  assert.deepEqual([seen.image, seen.width, seen.height], [picture().image, 8, 4]);
+  await assert.rejects(ann.putDrawing('my-book', 'ch-01', picture({ width: 9 })));
+  await assert.rejects(ann.removeDrawing('my-book', 'ch-01'));
+});
+test('a stranger sees no drawing', async () => {
+  await publish(); await addDrawing(drawing(), { ...where, drawing: picture() });
+  const stranger = createStore(env.authenticatedContext('stranger').firestore(), fs);
+  await assert.rejects(stranger.getDrawing('my-book', 'ch-01'));
+});
+test('only a small PNG or JPEG is stored', async () => {
+  await publish();
+  const put = over => manager.putDrawing('my-book', 'ch-01', picture(over));
+  await put({ image: `data:image/jpeg;base64,${'A'.repeat(716800 - 23)}` });
+  await assert.rejects(put({ image: `data:image/jpeg;base64,${'A'.repeat(716800 - 22)}` }));
+  await assert.rejects(put({ image: 'https://example.com/x.png' }));
+  await assert.rejects(put({ image: 'data:image/svg+xml;base64,AAAA' }));
+  await assert.rejects(put({ width: 'wide' }));
+});
+test('a drawing stays through a new round', async () => {
+  await publish(); await addDrawing(drawing(), { ...where, drawing: picture() });
+  await changeDate(deps(), { ...where, closesAt: new Date() });
+  assert.deepEqual(await publish(), { status: 'done', round: 2 });
+  assert.equal((await manager.getDrawing('my-book', 'ch-01')).width, 8);
+});
+test('a removed drawing is gone; a withdrawn chapter hides it and removal erases it', async () => {
+  await publish(); await ann.join('ann', code);
+  await addDrawing(drawing(), { ...where, drawing: picture() });
+  await removeDrawing(drawing(), where);
+  assert.equal(await manager.getDrawing('my-book', 'ch-01'), null);
+  await addDrawing(drawing(), { ...where, drawing: picture() });
+  await withdrawChapter(deps(), where);
+  await assert.rejects(ann.getDrawing('my-book', 'ch-01'));
+  await removeChapter(deps(), where);
+  assert.equal(await manager.getDrawing('my-book', 'ch-01'), null);
 });

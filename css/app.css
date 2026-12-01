@@ -29,6 +29,11 @@ ul li:last-child { border-bottom: 0; }
 .text p, .text h2, .text h3, .text h4, .text h5, .text h6 { margin: 0 0 14px; }
 .text hr { border: 0; text-align: center; margin: 18px 0; }
 .text hr::after { content: "* * *"; color: #888; }
+/* A chapter's drawing, and its small copy on the manager page */
+.drawing { margin: 0 0 18px; }
+.drawing img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.art { flex-basis: 100%; align-items: center; }
+.preview { width: auto; height: auto; max-width: 160px; max-height: 64px; border: 1px solid #ccc8be; }
 /* A comment's number looks the same in the text (.mark) and on its box (.num). */
 .mark, .num { font: 600 .75rem/normal system-ui, sans-serif; color: #000; background: #ffd75e; border: 0; border-radius: 4px; padding: 1px 6px; }
 .mark { vertical-align: super; margin-left: 1px; cursor: pointer; user-select: none; -webkit-user-select: none; }
