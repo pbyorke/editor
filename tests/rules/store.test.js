@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createStore } from '../../js/store.js';
-import { putOut, takeBack, changeDate, withdrawChapter, removeChapter } from '../../js/lib/flows.js';
+import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook } from '../../js/lib/flows.js';
 
 const require = createRequire(`${process.env.HOME}/code-tools/editor/package.json`);
 const { initializeTestEnvironment } = require('@firebase/rules-unit-testing');
@@ -167,4 +167,14 @@ test('a full round: comment, close now, no late comment, take back', async () =>
   assert.equal((await manager.getChapter('my-book', 'ch-01')).takenBack, true);
   await changeDate(deps(), { ...where, closesAt: tomorrow() });
   assert.equal((await manager.getChapter('my-book', 'ch-01')).takenBack, false);
+});
+test('renaming a book keeps its chapters and comments; editors see the new title and cannot change it', async () => {
+  await publish(); await ann.join('ann', code);
+  await ann.addComment('my-book', 'ch-01', 'one', say());
+  await renameBook(deps(), { bookId: 'my-book', title: 'New Name' });
+  assert.deepEqual(await ann.listBooks(), [{ id: 'my-book', title: 'New Name' }]);
+  assert.equal((await ann.listChapters('my-book')).length, 1);
+  assert.equal((await comments()).length, 1);
+  await assert.rejects(ann.renameBook('my-book', 'Hijacked'));
+  assert.deepEqual(await manager.listBooks(), [{ id: 'my-book', title: 'New Name' }]);
 });

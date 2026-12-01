@@ -1,20 +1,23 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { putOut, takeBack, changeDate, withdrawChapter, removeChapter } from '../js/lib/flows.js';
+import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook } from '../js/lib/flows.js';
 
 // In-memory stand-ins that behave like the real store and history.
 function world() {
   const chapters = new Map(), sources = new Map(), comments = [], writes = [], saved = new Map(), commits = [];
   const key = (b, c) => `${b}/${c}`;
+  const books = new Map();
   const store = {
     fail: false,
+    async listBooks() { return [...books].map(([id, title]) => ({ id, title })); },
+    async renameBook(b, title) { writes.push('rename'); books.set(b, title); },
     async getChapter(b, c) { return chapters.get(key(b, c)) ?? null; },
     async getSource(b, c) { return sources.get(key(b, c)); },
     async getComments(b, c, round) { return comments.filter(x => x.key === key(b, c) && x.round === round); },
     async countAll(b, c, round) { return (await this.getComments(b, c, round)).length; },
     async putChapter(b, title, c, chapter, source) {
       if (this.fail) throw new Error('store down');
-      writes.push('put'); chapters.set(key(b, c), { id: c, ...chapter }); sources.set(key(b, c), source);
+      writes.push('put'); books.set(b, title); chapters.set(key(b, c), { id: c, ...chapter }); sources.set(key(b, c), source);
     },
     async setClosing(b, c, closesAt, reopen) { writes.push(['closing', reopen]); Object.assign(chapters.get(key(b, c)), { closesAt }, reopen ? { takenBack: false } : {}); },
     async markTakenBack(b, c) { writes.push('taken'); chapters.get(key(b, c)).takenBack = true; },
@@ -31,7 +34,7 @@ function world() {
   let time = new Date(2026, 11, 1);
   const deps = { store, history, now: () => time };
   const addComment = (round = 1) => comments.push({ key: 'my-book/ch-01', round, id: `c${comments.length}`, parent: null, position: 10, editorId: 'e', name: 'Ann', body: 'hm', created: time, deleted: false });
-  return { deps, store, history, chapters, sources, writes, saved, commits, addComment, later: d => { time = d; } };
+  return { deps, store, history, books, chapters, sources, writes, saved, commits, addComment, later: d => { time = d; } };
 }
 const closes = new Date(2026, 11, 11, 23, 59), after = new Date(2026, 11, 12);
 const source = '# One\n\n%% secret %%\nSome words here.\n';
@@ -166,4 +169,47 @@ test('withdraw only without comments', async () => {
   await assert.rejects(withdrawChapter(w.deps, where), /has comments/);
   const clean = world(); await putOut(clean.deps, input()); await withdrawChapter(clean.deps, where);
   assert.equal(clean.chapters.get('my-book/ch-01').withdrawn, true);
+});
+
+const renamed = async () => {
+  const w = world(); await putOut(w.deps, input());
+  await renameBook(w.deps, { bookId: 'my-book', title: '  New Name ' });
+  w.later(after);
+  return w;
+};
+const nextRound = extra => input({ closesAt: new Date(2027, 0, 1), ...extra });
+
+test('renaming changes only the title of the book', async () => {
+  const w = await renamed();
+  assert.deepEqual([...w.books], [['my-book', 'New Name']]);
+  assert.deepEqual([...w.chapters.keys()], ['my-book/ch-01']);
+});
+test('a renamed book is put out under its new title and stays the same book', async () => {
+  const w = await renamed();
+  assert.deepEqual(await putOut(w.deps, nextRound({ bookTitle: 'New Name', source: `${source}Revised.\n` })), { status: 'done', round: 2 });
+  assert.deepEqual([...w.books], [['my-book', 'New Name']]);
+  assert.deepEqual([...w.saved.keys()], ['my-book/chapter-01.md']);
+  assert.equal(w.commits.at(-1), 'New Name, chapter 1: round 2 put out');
+});
+test('comments left behind still block a renamed book', async () => {
+  const w = await renamed(); w.addComment();
+  assert.equal((await putOut(w.deps, nextRound({ bookTitle: 'New Name' }))).reason, 'not-taken-back');
+});
+test('an old title cannot take a renamed book back to its old name', async () => {
+  const w = await renamed(); w.writes.length = 0; w.commits.length = 0;
+  assert.deepEqual(await putOut(w.deps, nextRound()), { status: 'refused', reason: 'name-in-use' });
+  assert.deepEqual(w.writes, []);
+  assert.deepEqual(w.commits, []);
+  assert.deepEqual([...w.books], [['my-book', 'New Name']]);
+});
+test('renaming needs a title that no other book has', async () => {
+  const w = world(); await putOut(w.deps, input()); await putOut(w.deps, input({ bookTitle: 'Other' }));
+  w.writes.length = 0;
+  await assert.rejects(renameBook(w.deps, { bookId: 'my-book', title: '  ' }), /Type a book title/);
+  await assert.rejects(renameBook(w.deps, { bookId: 'my-book', title: 'OTHER' }), /already has that title/);
+  await assert.rejects(renameBook(w.deps, { bookId: 'gone', title: 'Fine' }), /not found/);
+  await renameBook(w.deps, { bookId: 'my-book', title: 'My Book' });
+  assert.deepEqual(w.writes, []);
+  await renameBook(w.deps, { bookId: 'my-book', title: 'MY BOOK' });
+  assert.deepEqual(w.writes, ['rename']);
 });

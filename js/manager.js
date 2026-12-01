@@ -2,7 +2,7 @@
 import { startFirebase, isLocal } from './firebase.js';
 import { createStore } from './store.js';
 import { createHistory } from './lib/history.js';
-import { putOut, takeBack, changeDate, withdrawChapter, removeChapter } from './lib/flows.js';
+import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook } from './lib/flows.js';
 import { offerFiles, shownName, markdownFiles } from './lib/chapter-file.js';
 import { stripComments } from './lib/comment-file.js';
 import { closingInstant, formatClosing, formatStamp, isOpen } from './lib/dates.js';
@@ -25,6 +25,7 @@ const REASONS = {
   'no-title': 'It needs a title.',
   'no-book': 'Type a book title.',
   'reserved-marks': 'The text itself contains ⟦ or ⟧.',
+  'name-in-use': 'A book with a different title already uses that name inside the app (it may have been renamed). Choose it in the Book box.',
   'past-date': 'Choose a closing date that has not passed.',
 };
 const fakeHistory = isLocal() && new URLSearchParams(location.search).get('history') === 'fake';
@@ -279,7 +280,16 @@ async function showManager(user) {
           panel,
         );
       }));
-      return h('div', {}, h('h3', {}, book.title), h('ul', { class: 'rows' }, rows),
+      const newTitle = h('input', { value: book.title, 'aria-label': `New title for ${book.title}` });
+      const renaming = h('div', { class: 'panel actions', hidden: true }, newTitle,
+        button('Save title', act(async () => {
+          await renameBook(deps(), { bookId: book.id, title: newTitle.value });
+          report(`The book is now called ${newTitle.value.trim()}.`);
+        }), true),
+        button('Cancel', () => { renaming.hidden = true; newTitle.value = book.title; }));
+      return h('div', {}, h('h3', {}, book.title),
+        h('p', {}, button('Rename book', () => { renaming.hidden = false; newTitle.select(); })),
+        renaming, h('ul', { class: 'rows' }, rows),
         selected.size > 1 ? h('p', {}, button('Take back the selected chapters', act(async () => {
           const files = [];
           for (const [tick, where] of selected) {

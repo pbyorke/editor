@@ -31,7 +31,12 @@ export async function putOut({ store, history, now }, { bookTitle, fileName, sou
   if (hasReservedMarks(clean)) return refused('reserved-marks');
   if (!isOpen(closesAt, now())) return refused('past-date');
 
-  const bookId = bookIdFor(book);
+  // A book keeps the ID made from its first title, so a renamed one is found by its title.
+  const books = await store.listBooks();
+  const known = books.find(b => b.title === book);
+  const bookId = known?.id ?? bookIdFor(book);
+  // Otherwise this title would take over a book that now has another one.
+  if (!known && books.some(b => b.id === bookId)) return refused('name-in-use');
   const chId = chapterIdFor(chapterNumber);
   const existing = await store.getChapter(bookId, chId);
   const count = existing ? await store.countAll(bookId, chId, existing.round) : 0;
@@ -60,6 +65,19 @@ export async function takeBack({ store, history, now }, { bookId, chId, bookTitl
   await history.save(pathFor(bookId, chapter.number), text, `${bookTitle}, chapter ${chapter.number}: round ${chapter.round} commented`);
   await store.markTakenBack(bookId, chId);
   return { fileName: chapter.fileName, text };
+}
+
+/** Changes only the title shown. The ID, chapters, comments and history stay where they are. */
+export async function renameBook({ store }, { bookId, title }) {
+  const next = title.trim();
+  if (!next) throw new Error('Type a book title.');
+  const books = await store.listBooks();
+  const book = books.find(b => b.id === bookId);
+  if (!book) throw new Error('That book was not found.');
+  if (books.some(b => b.id !== bookId && b.title.toLowerCase() === next.toLowerCase())) {
+    throw new Error('Another book already has that title.');
+  }
+  if (next !== book.title) await store.renameBook(bookId, next);
 }
 
 export async function changeDate({ store, now }, { bookId, chId, closesAt }) {

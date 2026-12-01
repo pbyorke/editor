@@ -101,6 +101,7 @@ export function createStore(db, fs) {
     async getComments(bookId, chId, round) {
       return (await fs.getDocsFromServer(roundQuery(bookId, chId, round))).docs.map(toComment);
     },
+    renameBook: (bookId, title) => fs.updateDoc(at('books', bookId), { title }),
     async putChapter(bookId, bookTitle, chId, { id, ...chapter }, source) {
       const batch = fs.writeBatch(db);
       batch.set(at('books', bookId), { title: bookTitle }, { merge: true });
