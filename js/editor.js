@@ -7,6 +7,7 @@ import { joinAsEditor } from './lib/session.js';
 import { formatClosing, isOpen } from './lib/dates.js';
 import { buildThreads, threadsBy, threadWith } from './lib/threads.js';
 import { draftKey, saveDraft, loadDraft, clearDraft } from './lib/drafts.js';
+import { insertMark } from './lib/insert.js';
 import { neighbors, arrowStep, chapterLabel, splitLabel } from './lib/navigation.js';
 import { h } from './ui/dom.js';
 import { pageBusy } from './ui/busy-view.js';
@@ -143,7 +144,13 @@ function showChapter(bookId, chId) {
   const note = h('p', { class: 'warning', role: 'status' });
   const saveButton = h('button', { type: 'button', class: 'button fill', onclick: () => save() }, 'Save');
   const cancelButton = h('button', { type: 'button', class: 'button', onclick: () => cancel() }, 'Cancel');
-  const composer = h('div', { class: 'composer', hidden: true }, fieldTitle, field, note, h('div', { class: 'actions' }, saveButton, cancelButton));
+  // Puts a ¶ into the comment at the cursor. It does not save, so it can be used as often as needed.
+  const markButton = h('button', {
+    type: 'button', class: 'button pilcrow', title: 'Put a ¶ in the comment', 'aria-label': 'Put a ¶ in the comment',
+    // Pressing must not take the cursor out of the box, or a phone's keyboard would drop away.
+    onmousedown: event => event.preventDefault(), onclick: () => markParagraph(),
+  }, '¶');
+  const composer = h('div', { class: 'composer', hidden: true }, fieldTitle, field, note, h('div', { class: 'actions' }, saveButton, markButton, cancelButton));
   const old = h('div', { class: 'composer', hidden: true });
   const spotButton = h('button', { type: 'button', class: 'button fill', onclick: () => compose({ parent: null, position: pending }) }, '+ Comment');
   const spotParagraph = h('button', { type: 'button', class: 'button pilcrow', title: 'Add a ¶ comment here', 'aria-label': 'Add a ¶ comment here', onclick: () => paragraph() }, '¶');
@@ -302,6 +309,7 @@ function showChapter(bookId, chId) {
     cancelButton.disabled = saving;
     if (!composer.hidden) {
       saveButton.disabled = saving || !open;
+      markButton.disabled = saving || !open;
       saveButton.textContent = saving ? 'Saving…' : 'Save';
       if (!open) note.textContent = CLOSED;
     }
@@ -333,6 +341,17 @@ function showChapter(bookId, chId) {
     if (!composer.hidden && field.value.trim() && !confirm('Discard the comment you are writing?')) return;
     draft = { round: chapter.round, id: id ?? store.newCommentId(bookId, chId), parent, position, body, edit };
     openComposer();
+    field.focus();
+  }
+
+  /** Puts a paragraph mark into the comment being typed, where the cursor is. */
+  function markParagraph() {
+    if (saving || field.readOnly) return;
+    const put = insertMark(field.value, field.selectionStart, field.selectionEnd, '¶', field.maxLength);
+    if (!put) return;
+    field.value = put.value;
+    field.setSelectionRange(put.cursor, put.cursor);
+    field.dispatchEvent(new Event('input')); // keeps the saved draft up to date
     field.focus();
   }
 

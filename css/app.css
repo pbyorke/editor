@@ -57,7 +57,7 @@ aside { flex: 0 0 310px; position: sticky; top: calc(var(--banner, 0px) + 10px);
 textarea, input, select { font: inherit; font-size: 16px; border: 1px solid #bbb; border-radius: 6px; padding: 8px; width: 100%; background: #fff; color: inherit; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .spotbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: 16px; background: #2f3b4a; color: #fff; border-radius: 10px; padding: 10px 14px; display: flex; gap: 16px; align-items: center; box-shadow: 0 4px 16px rgb(0 0 0 / .3); white-space: nowrap; }
-.spotbar .pilcrow { min-width: 44px; font-weight: 700; }
+.spotbar .pilcrow, .actions .pilcrow { min-width: 44px; font-weight: 700; }
 .show-comments, .close-side { display: none; }
 @media (max-width: 760px) {
   main { padding: 10px; padding-bottom: 90px; }
