@@ -318,7 +318,7 @@ async function showManager(user) {
               report(`Downloaded a clean copy of ${chapter.fileName}. Look in your Downloads folder.`);
             })),
             records === 0 ? button('Withdraw', act(async () => {
-              if (confirm(`Withdraw ${chapter.title}? Editors will no longer see it.`)) await withdrawChapter(deps(), where);
+              if (confirm(`Withdraw ${chapter.title}? Reviewers will no longer see it.`)) await withdrawChapter(deps(), where);
             })) : null,
           ),
           art,
@@ -378,10 +378,10 @@ async function showManager(user) {
     ),
   );
 
-  const nameField = h('input', { placeholder: 'Add New Editor', maxLength: 60, 'aria-label': 'Add New Editor' });
+  const nameField = h('input', { placeholder: 'Add New Reviewer', maxLength: 60, 'aria-label': 'Add New Reviewer' });
   const editorList = h('ul', { class: 'rows' });
   editorBox.replaceChildren(
-    h('h2', {}, 'Editors'), editorList,
+    h('h2', {}, 'Reviewers'), editorList,
     h('div', { class: 'panel actions' }, nameField, button('Make a link', act(async () => {
       const displayName = cleanName(nameField.value);
       if (!displayName) throw new Error('Type a display name.');

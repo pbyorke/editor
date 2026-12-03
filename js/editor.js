@@ -327,12 +327,13 @@ function showChapter(bookId, chId) {
     (whole ? card : entry).scrollIntoView({ block: 'nearest' });
   }
 
-  function openComposer() {
+  // show: whether a phone brings up the comments list (a computer always shows it).
+  function openComposer({ show = true } = {}) {
     fieldTitle.textContent = draft.edit ? 'Change your comment' : draft.parent ? 'Reply' : 'New comment';
     field.value = draft.body;
     note.textContent = '';
     composer.hidden = false;
-    side.classList.add('shown');
+    if (show) side.classList.add('shown');
     draw();
   }
 
@@ -359,8 +360,8 @@ function showChapter(bookId, chId) {
   function paragraph() {
     if (saving) return;
     draft = { round: chapter.round, id: store.newCommentId(bookId, chId), parent: null, position: pending, body: '¶', edit: false };
-    // Opened but not focused, so a phone's keyboard stays away.
-    openComposer();
+    // Filled in but not focused or brought up, so a phone stays on the text.
+    openComposer({ show: false });
     save();
   }
 
@@ -407,7 +408,8 @@ function showChapter(bookId, chId) {
     saveDraft(storage, key, sending);
     saving = true;
     note.textContent = '';
-    const slow = setTimeout(() => { note.textContent = 'Still trying. Your text is kept.'; }, 8000);
+    // A save that is slow or fails brings the list up, so that it is not missed on a phone.
+    const slow = setTimeout(() => { note.textContent = 'Still trying. Your text is kept.'; side.classList.add('shown'); }, 8000);
     draw();
     try {
       // An id already in the list means an earlier save arrived: change that comment.
@@ -426,6 +428,7 @@ function showChapter(bookId, chId) {
       note.textContent = isOpen(chapter.closesAt, new Date()) && error.code !== 'permission-denied'
         ? 'Could not save. Check your connection and try again.'
         : isOpen(chapter.closesAt, new Date()) ? 'Could not save. Reload the page and try again.' : CLOSED;
+      side.classList.add('shown');
       draw();
     } finally {
       clearTimeout(slow);
