@@ -28,6 +28,7 @@ const busy = pageBusy();
 let store, me, leave = () => {};
 let mineOnly = false; // which comments are listed; kept from chapter to chapter
 const chapterLists = new Map(); // each book's chapters, as last fetched, for previous and next
+const bookTitles = new Map(); // each book's title, as last fetched, for the bar on a chapter
 
 const message = (text, ...extra) => main.replaceChildren(h('div', { class: 'notice' }, h('p', {}, text), ...extra));
 const retry = () => h('button', { type: 'button', class: 'button', onclick: () => location.reload() }, 'Try again');
@@ -105,6 +106,7 @@ async function route() {
 async function showList() {
   message('Loading…');
   const books = await store.listBooks();
+  for (const book of books) bookTitles.set(book.id, book.title);
   const sections = await Promise.all(books.map(async book => {
     const chapters = await store.listChapters(book.id);
     chapterLists.set(book.id, chapters);
@@ -137,7 +139,15 @@ function showChapter(bookId, chId) {
   const hint = h('span', { class: 'hint', hidden: true }, 'To comment, click or tap a spot in the text, then choose “+ Comment”.');
   const label = h('strong');
   // The bar that stays at the top while the text scrolls.
-  const banner = h('div', { class: 'banner', hidden: true }, label, hint);
+  const bookName = h('span', { class: 'book' }, bookTitles.get(bookId) ?? '');
+  const banner = h('div', { class: 'banner', hidden: true }, bookName, label, hint);
+  // Opened straight from an address, the list of books has not been fetched yet.
+  if (!bookTitles.has(bookId)) {
+    store.listBooks().then(books => {
+      for (const book of books) bookTitles.set(book.id, book.title);
+      bookName.textContent = bookTitles.get(bookId) ?? '';
+    }).catch(error => console.error(error));
+  }
   const list = h('div', { id: 'comments' });
   const field = h('textarea', { maxLength: 2000, rows: 4, 'aria-label': 'Your comment', oninput: () => { draft.body = field.value; saveDraft(storage, key, draft); } });
   const fieldTitle = h('strong');
