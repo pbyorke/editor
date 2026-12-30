@@ -39,6 +39,7 @@ beforeEach(async () => {
     await put('members/bo', member(codeB, 'eb', 'Bo'));
     await put('members/cy', member(codeX, 'ex', 'Cy'));
     await put('books/b', { title: 'Book' });
+    await put('series/s', { title: 'S', author: '', order: 1 });
     await put(open, { round: 2, closesAt: new Date(Date.now() + day), withdrawn: false, text: 'x' });
     await put(closed, { round: 2, closesAt: new Date(Date.now() - day), withdrawn: false, text: 'x' });
     await put(gone, { round: 2, closesAt: new Date(Date.now() + day), withdrawn: true, text: 'x' });
@@ -189,4 +190,19 @@ test('nothing belonging to a chapter that is not withdrawn is ever removed', asy
 test('only the manager may remove a book record', async () => {
   await assertFails(deleteDoc(doc(ann(), 'books/b')));
   await assertSucceeds(deleteDoc(doc(manager(), 'books/b')));
+});
+test('series: read by reviewers, changed only by the manager', async () => {
+  for (const db of [ann(), manager()]) {
+    await assertSucceeds(read(db, 'series/s'));
+    await assertSucceeds(getDocs(collection(db, 'series')));
+  }
+  for (const db of [cy(), stranger(), nobody()]) await assertFails(read(db, 'series/s'));
+  for (const db of [ann(), cy(), stranger(), nobody()]) {
+    await assertFails(write(db, 'series/n', { title: 'N', author: '', order: 2 }));
+    await assertFails(change(db, 'series/s', { title: 'N' }));
+    await assertFails(deleteDoc(doc(db, 'series/s')));
+  }
+  await assertSucceeds(write(manager(), 'series/n', { title: 'N', author: '', order: 2 }));
+  await assertSucceeds(change(manager(), 'series/s', { title: 'N' }));
+  await assertSucceeds(deleteDoc(doc(manager(), 'series/s')));
 });

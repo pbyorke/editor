@@ -35,7 +35,11 @@ export function createStore(db, fs) {
     },
     async listBooks() {
       const snap = await fs.getDocs(all('books'));
-      return snap.docs.map(d => ({ id: d.id, title: d.data().title })).sort((a, b) => a.title.localeCompare(b.title));
+      return snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => a.title.localeCompare(b.title));
+    },
+    async listSeries() {
+      const snap = await fs.getDocs(all('series'));
+      return snap.docs.map(d => ({ id: d.id, ...d.data() }));
     },
     async listChapters(bookId, { all: everything = false } = {}) {
       const chapters = all('books', bookId, 'chapters');
@@ -110,9 +114,14 @@ export function createStore(db, fs) {
       fs.setDoc(drawingAt(bookId, chId), { image, width, height, updated: fs.serverTimestamp() }),
     removeDrawing: (bookId, chId) => fs.deleteDoc(drawingAt(bookId, chId)),
     renameBook: (bookId, title) => fs.updateDoc(at('books', bookId), { title }),
-    async putChapter(bookId, bookTitle, chId, { id, ...chapter }, source) {
+    newSeriesId: () => fs.doc(all('series')).id,
+    putSeries: (id, { title, author, order }) => fs.setDoc(at('series', id), { title, author, order }),
+    removeSeries: id => fs.deleteDoc(at('series', id)),
+    setBookSeries: (bookId, { seriesId, place }) => fs.updateDoc(at('books', bookId), { seriesId, place }),
+    /** shelf: the series and place of a new book; without it the book keeps what it has. */
+    async putChapter(bookId, bookTitle, chId, { id, ...chapter }, source, shelf = null) {
       const batch = fs.writeBatch(db);
-      batch.set(at('books', bookId), { title: bookTitle }, { merge: true });
+      batch.set(at('books', bookId), { title: bookTitle, ...shelf }, { merge: true });
       batch.set(chapterAt(bookId, chId), chapter);
       batch.set(at('books', bookId, 'chapters', chId, 'private', 'source'), { text: source });
       await batch.commit();

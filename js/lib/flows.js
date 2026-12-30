@@ -7,6 +7,7 @@ import { maskHidden } from './text.js';
 import { pathFor } from './history.js';
 import { formatStamp, isOpen } from './dates.js';
 
+const isPlace = n => Number.isInteger(n) && n >= 1;
 const refused = reason => ({ status: 'refused', reason });
 // A chapter closed this recently may still be open by the server's clock.
 const JUST_CLOSED = 10 * 60 * 1000;
@@ -18,7 +19,7 @@ async function mustFind(store, bookId, chId) {
   return chapter;
 }
 
-export async function putOut({ store, history, now }, { bookTitle, fileName, source, closesAt, number, title, confirmStrip }) {
+export async function putOut({ store, history, now }, { bookTitle, fileName, source, closesAt, number, title, confirmStrip, shelf = null }) {
   const found = readChapterFile(fileName, source);
   const chapterNumber = number ?? found.number;
   const chapterTitle = title?.trim() || found.title;
@@ -37,6 +38,8 @@ export async function putOut({ store, history, now }, { bookTitle, fileName, sou
   const bookId = known?.id ?? bookIdFor(book);
   // Otherwise this title would take over a book that now has another one.
   if (!known && books.some(b => b.id === bookId)) return refused('name-in-use');
+  const newShelf = known ? null : shelf;
+  if (newShelf && !isPlace(newShelf.place)) return refused('no-place');
   const chId = chapterIdFor(chapterNumber);
   const existing = await store.getChapter(bookId, chId);
   const count = existing ? await store.countAll(bookId, chId, existing.round) : 0;
@@ -47,7 +50,7 @@ export async function putOut({ store, history, now }, { bookTitle, fileName, sou
   await store.putChapter(bookId, book, chId, {
     number: chapterNumber, title: chapterTitle, fileName, text: maskHidden(clean),
     round: plan.round, closesAt, takenBack: false, withdrawn: false,
-  }, clean);
+  }, clean, newShelf);
   return { status: 'done', round: plan.round };
 }
 
@@ -78,6 +81,33 @@ export async function renameBook({ store }, { bookId, title }) {
     throw new Error('Another book already has that title.');
   }
   if (next !== book.title) await store.renameBook(bookId, next);
+}
+
+/** Adds a series, or changes the one with this id. */
+export async function saveSeries({ store }, { id, title, author, order }) {
+  const next = { title: title.trim(), author: author.trim(), order };
+  if (!next.title) throw new Error('Type a series title.');
+  if (!isPlace(order)) throw new Error('Type a whole number, 1 or more.');
+  const series = await store.listSeries();
+  if (id && !series.some(s => s.id === id)) throw new Error('That series was not found.');
+  if (series.some(s => s.id !== id && s.title.toLowerCase() === next.title.toLowerCase())) {
+    throw new Error('Another series already has that title.');
+  }
+  await store.putSeries(id ?? store.newSeriesId(), next);
+}
+
+export async function removeSeries({ store }, { id }) {
+  if ((await store.listBooks()).some(b => b.seriesId === id)) throw new Error('This series still has books, so it cannot be removed.');
+  await store.removeSeries(id);
+}
+
+/** Puts a book in a series, or in none. Nothing else about the book changes. */
+export async function placeBook({ store }, { bookId, seriesId, place }) {
+  if (!(await store.listBooks()).some(b => b.id === bookId)) throw new Error('That book was not found.');
+  if (!seriesId) return store.setBookSeries(bookId, { seriesId: null, place: null });
+  if (!(await store.listSeries()).some(s => s.id === seriesId)) throw new Error('That series was not found.');
+  if (!isPlace(place)) throw new Error('Type a whole number, 1 or more.');
+  await store.setBookSeries(bookId, { seriesId, place });
 }
 
 /** The drawing is kept apart from the text, so rounds and comments are untouched. */

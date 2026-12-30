@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createStore } from '../../js/store.js';
-import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook, addDrawing, removeDrawing } from '../../js/lib/flows.js';
+import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook, addDrawing, removeDrawing, saveSeries, placeBook } from '../../js/lib/flows.js';
 
 const require = createRequire(`${process.env.HOME}/code-tools/editor/package.json`);
 const { initializeTestEnvironment } = require('@firebase/rules-unit-testing');
@@ -221,4 +221,17 @@ test('a removed drawing is gone; a withdrawn chapter hides it and removal erases
   await assert.rejects(ann.getDrawing('my-book', 'ch-01'));
   await removeChapter(deps(), where);
   assert.equal(await manager.getDrawing('my-book', 'ch-01'), null);
+});
+test('a series is made and a book placed in it; a new round and a rename keep it', async () => {
+  await saveSeries(deps(), { title: 'Series One', author: 'Author A', order: 1 });
+  await ann.join('ann', code);
+  const [{ id, ...series }] = await ann.listSeries();
+  assert.deepEqual(series, { title: 'Series One', author: 'Author A', order: 1 });
+  await publish();
+  await placeBook(deps(), { bookId: 'my-book', seriesId: id, place: 2 });
+  await changeDate(deps(), { ...where, closesAt: new Date() });
+  await takeBack(deps(), where);
+  await publish();
+  await renameBook(deps(), { bookId: 'my-book', title: 'New Name' });
+  assert.deepEqual(await ann.listBooks(), [{ id: 'my-book', title: 'New Name', seriesId: id, place: 2 }]);
 });

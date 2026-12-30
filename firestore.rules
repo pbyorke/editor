@@ -36,6 +36,12 @@ service cloud.firestore {
       }
     }
 
+    match /series/{series} {
+      allow read: if isManager() || isEditor();
+      // The app removes a series only once it has no books.
+      allow create, update, delete: if isManager();
+    }
+
     match /books/{book} {
       allow read: if isManager() || isEditor();
       // The app removes a book only once its last chapter is gone.

@@ -1,15 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook, addDrawing, removeDrawing } from '../js/lib/flows.js';
+import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook, addDrawing, removeDrawing, saveSeries, removeSeries, placeBook } from '../js/lib/flows.js';
 
 // In-memory stand-ins that behave like the real store and history.
 function world() {
   const chapters = new Map(), sources = new Map(), comments = [], writes = [], saved = new Map(), commits = [];
   const key = (b, c) => `${b}/${c}`;
-  const books = new Map();
+  const books = new Map(), shelves = new Map(), series = new Map();
   const store = {
     fail: false,
-    async listBooks() { return [...books].map(([id, title]) => ({ id, title })); },
+    async listBooks() { return [...books].map(([id, title]) => ({ id, title, ...shelves.get(id) })); },
+    async listSeries() { return [...series].map(([id, data]) => ({ id, ...data })); },
+    newSeriesId: () => `s-${series.size + 1}`,
+    async putSeries(id, data) { series.set(id, data); },
+    async removeSeries(id) { series.delete(id); },
+    async setBookSeries(b, shelf) { shelves.set(b, shelf); },
     async renameBook(b, title) { writes.push('rename'); books.set(b, title); },
     async putDrawing(b, c, drawing) { writes.push(['drawing', key(b, c), drawing.image]); },
     async removeDrawing(b, c) { writes.push(['no drawing', key(b, c)]); },
@@ -17,9 +22,9 @@ function world() {
     async getSource(b, c) { return sources.get(key(b, c)); },
     async getComments(b, c, round) { return comments.filter(x => x.key === key(b, c) && x.round === round); },
     async countAll(b, c, round) { return (await this.getComments(b, c, round)).length; },
-    async putChapter(b, title, c, chapter, source) {
+    async putChapter(b, title, c, chapter, source, shelf) {
       if (this.fail) throw new Error('store down');
-      writes.push('put'); books.set(b, title); chapters.set(key(b, c), { id: c, ...chapter }); sources.set(key(b, c), source);
+      writes.push('put'); books.set(b, title); if (shelf) shelves.set(b, shelf); chapters.set(key(b, c), { id: c, ...chapter }); sources.set(key(b, c), source);
     },
     async setClosing(b, c, closesAt, reopen) { writes.push(['closing', reopen]); Object.assign(chapters.get(key(b, c)), { closesAt }, reopen ? { takenBack: false } : {}); },
     async markTakenBack(b, c) { writes.push('taken'); chapters.get(key(b, c)).takenBack = true; },
@@ -230,4 +235,52 @@ test('no drawing goes to a chapter that is missing or withdrawn', async () => {
   await assert.rejects(addDrawing(w.deps, { ...where, drawing: { image: 'one' } }), /withdrawn/);
   await assert.rejects(addDrawing(w.deps, { ...where, chId: 'ch-09', drawing: { image: 'one' } }), /not found/);
   assert.deepEqual(w.writes, []);
+});
+test('a series is added, tidied and changed', async () => {
+  const w = world();
+  await saveSeries(w.deps, { title: ' Series One ', author: ' Author A ', order: 1 });
+  const [made] = await w.store.listSeries();
+  assert.deepEqual(made, { id: made.id, title: 'Series One', author: 'Author A', order: 1 });
+  await saveSeries(w.deps, { id: made.id, title: 'series one', author: '', order: 2 });
+  assert.deepEqual(await w.store.listSeries(), [{ id: made.id, title: 'series one', author: '', order: 2 }]);
+});
+test('a series needs a title of its own and a whole number', async () => {
+  const w = world();
+  await saveSeries(w.deps, { title: 'Series One', author: '', order: 1 });
+  await assert.rejects(saveSeries(w.deps, { title: ' ', author: '', order: 1 }), /Type a series title/);
+  await assert.rejects(saveSeries(w.deps, { title: ' SERIES one ', author: '', order: 2 }), /already has that title/);
+  for (const order of [0, -1, 1.5, NaN]) await assert.rejects(saveSeries(w.deps, { title: 'Two', author: '', order }), /whole number/);
+  assert.equal((await w.store.listSeries()).length, 1);
+});
+test('a series is removed only once it has no books', async () => {
+  const w = world();
+  await saveSeries(w.deps, { title: 'Series One', author: '', order: 1 });
+  const [{ id }] = await w.store.listSeries();
+  await putOut(w.deps, input({ shelf: { seriesId: id, place: 1 } }));
+  await assert.rejects(removeSeries(w.deps, { id }), /still has books/);
+  await placeBook(w.deps, { bookId: 'my-book', seriesId: null, place: NaN });
+  await removeSeries(w.deps, { id });
+  assert.deepEqual(await w.store.listSeries(), []);
+});
+test('placing a book checks the book, the series and the number', async () => {
+  const w = world();
+  await putOut(w.deps, input());
+  await saveSeries(w.deps, { title: 'Series One', author: '', order: 1 });
+  const [{ id }] = await w.store.listSeries();
+  await assert.rejects(placeBook(w.deps, { bookId: 'none', seriesId: id, place: 1 }), /book was not found/);
+  await assert.rejects(placeBook(w.deps, { bookId: 'my-book', seriesId: 'gone', place: 1 }), /series was not found/);
+  await assert.rejects(placeBook(w.deps, { bookId: 'my-book', seriesId: id, place: 0 }), /whole number/);
+  await placeBook(w.deps, { bookId: 'my-book', seriesId: id, place: 3 });
+  assert.deepEqual(await w.store.listBooks(), [{ id: 'my-book', title: 'My Book', seriesId: id, place: 3 }]);
+});
+test('a new book takes its series; later chapters never change it', async () => {
+  const w = world();
+  await putOut(w.deps, input({ shelf: { seriesId: 's1', place: 1 } }));
+  await putOut(w.deps, input({ fileName: '02-two.md', shelf: { seriesId: 's2', place: 7 } }));
+  assert.deepEqual(await w.store.listBooks(), [{ id: 'my-book', title: 'My Book', seriesId: 's1', place: 1 }]);
+});
+test('a new book in a series needs a number, checked before anything is saved', async () => {
+  const w = world();
+  assert.deepEqual(await putOut(w.deps, input({ shelf: { seriesId: 's1', place: 0 } })), { status: 'refused', reason: 'no-place' });
+  assert.deepEqual([w.writes, w.commits], [[], []]);
 });
