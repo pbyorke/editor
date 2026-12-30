@@ -15,6 +15,7 @@ import { pageBusy } from './ui/busy-view.js';
 import { renderChapter, positionFromPoint } from './ui/chapter-view.js';
 import { renderComments } from './ui/comments-view.js';
 import { createScrollBar } from './ui/scroll-bar.js';
+import { createFinder } from './ui/find-view.js';
 import { drawingImage } from './ui/drawing-view.js';
 import { drawingAlt } from './lib/drawing.js';
 
@@ -30,6 +31,28 @@ let store, me, leave = () => {};
 let mineOnly = false; // which comments are listed; kept from chapter to chapter
 const chapterLists = new Map(); // each book's chapters, as last fetched, for previous and next
 const bookTitles = new Map(); // each book's title, as last fetched, for the bar on a chapter
+
+const gear = document.getElementById('gear');
+let findHere = null; // where Find looks on the page now shown
+let openChapter = null; // the chapter now shown, so Find can move about in it
+let target = null; // a match to go to once its chapter is up
+const finder = createFinder({
+  scope: () => findHere,
+  onSearch: () => openChapter?.clearFound(),
+  onPick: hit => {
+    if (openChapter?.bookId === hit.bookId && openChapter.chId === hit.chId) return openChapter.goTo(hit);
+    target = hit;
+    toChapter(hit.bookId, hit.chId);
+  },
+});
+document.body.append(finder.el);
+gear.addEventListener('click', () => finder.open());
+
+function setFind(scope) {
+  findHere = scope;
+  gear.hidden = false;
+  gear.disabled = !scope;
+}
 
 const message = (text, ...extra) => main.replaceChildren(h('div', { class: 'notice' }, h('p', {}, text), ...extra));
 const retry = () => h('button', { type: 'button', class: 'button', onclick: () => location.reload() }, 'Try again');
@@ -98,6 +121,9 @@ function chapterLink(bookId, chapter) {
 async function route() {
   leave();
   leave = () => {};
+  finder.close();
+  openChapter = null;
+  setFind(null);
   const params = new URLSearchParams(location.search);
   const [bookId, chId] = [params.get('book'), params.get('chapter')];
   if (bookId && chId) return showChapter(bookId, chId);
@@ -124,6 +150,16 @@ async function showList() {
     return rows.length ? bookSection(book, rows) : null;
   }));
   const found = sections.filter(Boolean);
+  if (found.length) {
+    setFind({
+      heading: 'Find in your open books', from: 'your open books', named: true, nothing: 'Open a book to search it.',
+      chapters: () => {
+        const closed = loadClosedBooks(storage);
+        return books.filter(book => !closed.has(book.id)).flatMap(book => chapterLists.get(book.id).map(c => (
+          { bookId: book.id, bookTitle: book.title, chId: c.id, label: chapterLabel(c), text: c.text })));
+      },
+    });
+  }
   main.replaceChildren(...(found.length ? found : [h('div', { class: 'notice' }, h('p', {}, 'Nothing is out for comment just now.'))]));
 }
 
@@ -153,12 +189,17 @@ function showChapter(bookId, chId) {
   let art = null, figure = null; // the chapter's drawing, and its place in the page
 
   const status = h('span', { class: 'quiet' });
+  // A match from Find: marked in the text until the next tap there or the next search.
+  let found = target?.bookId === bookId && target.chId === chId ? target : null;
+  let seek = found !== null; // still to be brought into view
+  target = null;
   const text = h('article', { class: 'text' });
   const hint = h('span', { class: 'hint', hidden: true }, 'To comment, click or tap a spot in the text, then choose “+ Comment”.');
   const label = h('strong');
   // The bar that stays at the top while the text scrolls.
   const bookName = h('span', { class: 'book' }, bookTitles.get(bookId) ?? '');
-  const banner = h('div', { class: 'banner', hidden: true }, bookName, label, hint);
+  const banner = h('div', { class: 'banner', hidden: true }, bookName, label, hint,
+    h('button', { type: 'button', class: 'gear', title: 'Find', 'aria-label': 'Find', onclick: () => finder.open() }, '⚙\uFE0E'));
   // Opened straight from an address, the list of books has not been fetched yet.
   if (!bookTitles.has(bookId)) {
     store.listBooks().then(books => {
@@ -229,7 +270,7 @@ function showChapter(bookId, chId) {
 
   // The arrow keys do the same, unless a comment is being written.
   const onKey = event => {
-    const way = composer.hidden ? arrowStep(event) : 0;
+    const way = composer.hidden && !finder.el.open ? arrowStep(event) : 0;
     if (way) step(way < 0 ? 'previous' : 'next');
   };
   addEventListener('keydown', onKey);
@@ -247,11 +288,18 @@ function showChapter(bookId, chId) {
   // Without its drawing the chapter can still be read.
   store.getDrawing(bookId, chId).then(found => {
     art = found;
-    if (!left && art) draw();
+    if (!left && art) {
+      draw();
+      if (found) showFound();
+    }
   }).catch(error => console.error(error));
 
   text.addEventListener('click', event => {
     if (event.target.closest('figure')) return;
+    if (found) {
+      found = null;
+      draw();
+    }
     if (!chapter || !isOpen(chapter.closesAt, new Date()) || !composer.hidden) return;
     const position = positionFromPoint(text, event.clientX, event.clientY, chapter.text);
     if (position === null) return;
@@ -288,6 +336,21 @@ function showChapter(bookId, chId) {
   const timer = setInterval(() => chapter && draw(), 15000);
   leave = () => { left = true; scrollBar.remove(); sizing.disconnect(); removeEventListener('keydown', onKey); stopChapter(); stopComments(); clearInterval(timer); };
 
+  const showFound = () => text.querySelector('.found')?.scrollIntoView({ block: 'center' });
+  openChapter = {
+    bookId, chId,
+    goTo(hit) {
+      found = hit;
+      side.classList.remove('shown'); // on a phone the list covers the text
+      draw();
+      showFound();
+    },
+    clearFound() {
+      found = null;
+      draw();
+    },
+  };
+
   function draw() {
     if (!chapter) return;
     const open = isOpen(chapter.closesAt, new Date());
@@ -302,6 +365,7 @@ function showChapter(bookId, chId) {
     }
     renderChapter(text, chapter.text, threads, {
       drawing: figure,
+      found,
       pending: composer.hidden ? pending : draft?.parent === null ? draft.position : null,
       active,
       onMark: number => {
@@ -317,6 +381,12 @@ function showChapter(bookId, chId) {
     hint.hidden = !open;
     label.textContent = chapterLabel(chapter);
     banner.hidden = false;
+    const name = chapterLabel(chapter);
+    setFind({ heading: 'Find in this chapter', from: name, named: false, chapters: () => [{ bookId, chId, label: name, text: chapter.text }] });
+    if (seek) {
+      seek = false;
+      showFound();
+    }
     renderComments(list, {
       threads: mineOnly ? threadsBy(threads, me.editorId) : threads, editorId: me.editorId, open, active,
       empty: !loaded ? 'Loading comments…' : mineOnly ? 'You have no comments in this chapter yet.' : undefined,

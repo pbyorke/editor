@@ -93,6 +93,21 @@ textarea, input, select { font: inherit; font-size: 16px; border: 1px solid #bbb
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
 /* Manager page */
 header .button { padding: 2px 10px; }
+.me { display: flex; align-items: center; gap: 10px; }
+.gear { font: inherit; font-size: 1.6rem; line-height: 1; border: 0; background: none; color: inherit; cursor: pointer; padding: 0 4px; margin: -4px 0; }
+.gear:disabled { opacity: .4; cursor: default; }
+.banner { padding-right: 46px; }
+.banner .gear { position: absolute; right: 8px; top: 12px; color: #2f3b4a; }
+.finder { margin: 4vh auto auto; width: min(560px, calc(100% - 24px)); max-height: 88vh; max-height: 88dvh; overflow: auto; border: 1px solid #ccc8be; border-radius: 10px; padding: 14px 16px; color: inherit; }
+.finder::backdrop { background: rgb(0 0 0 / .4); }
+.finder-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+.finder h2 { margin: 0; }
+.finder form { display: flex; gap: 8px; margin-bottom: 8px; }
+.finder input { flex: 1; min-width: 0; }
+.finder-chapter { font-weight: 600; font-size: .9rem; margin: 10px 0 2px; }
+.hit { display: block; width: 100%; font: inherit; font-size: .95rem; text-align: left; border: 0; border-bottom: 1px solid #eee; background: none; color: inherit; cursor: pointer; padding: 10px 0; overflow-wrap: break-word; }
+mark { background: #ffe58a; color: inherit; }
+mark.found { background: #ffd23f; border-radius: 3px; scroll-margin-top: 120px; }
 section { margin-bottom: 12px; }
 .panel { background: #fff; border: 1px solid #ccc8be; border-radius: 10px; padding: 14px 16px; }
 .stack { display: grid; gap: 12px; }

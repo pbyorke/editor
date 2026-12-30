@@ -2,7 +2,7 @@
 import { parseBlocks, snapPosition } from '../lib/text.js';
 import { h } from './dom.js';
 
-export function renderChapter(el, text, threads, { pending = null, active = null, onMark = () => {}, drawing = null } = {}) {
+export function renderChapter(el, text, threads, { pending = null, active = null, onMark = () => {}, drawing = null, found = null } = {}) {
   const marks = threads.map(t => ({
     position: t.position,
     node: () => h('button', {
@@ -25,17 +25,26 @@ export function renderChapter(el, text, threads, { pending = null, active = null
       flush(from);
       while (here.length && here[0].position < end) {
         const cut = here[0].position;
-        box.append(piece(span, from, cut));
+        box.append(...pieces(span, from, cut, found));
         flush(cut);
         from = cut;
       }
-      box.append(piece(span, from, end));
+      box.append(...pieces(span, from, end, found));
     }
     flush(block.end);
     return box;
   });
   // The drawing, when there is one, heads the chapter.
   el.replaceChildren(...(drawing ? [drawing] : []), ...blocks);
+}
+
+/** A run of text, with any part of it that was found marked out. */
+function pieces(span, from, to, found) {
+  const cuts = [from, found?.start, found?.end, to].filter(c => c >= from && c <= to);
+  return cuts.slice(1).map((end, i) => {
+    const node = piece(span, cuts[i], end);
+    return found && cuts[i] >= found.start && end <= found.end && end > cuts[i] ? h('mark', { class: 'found' }, node) : node;
+  });
 }
 
 function piece(span, from, to) {
