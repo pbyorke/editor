@@ -1,9 +1,9 @@
 // Fills the running emulators with made-up text for trying the pages.
 //   firebase emulators:start --project demo-editor
-//   node scripts/seed-emulator.js [manager-user-id]
+//   node scripts/seed-emulator.js [manager-user-id] [no-series]
 import { createRequire } from 'node:module';
 import { createStore } from '../js/store.js';
-import { putOut } from '../js/lib/flows.js';
+import { putOut, saveSeries, placeBook } from '../js/lib/flows.js';
 import { newCode, newEditorId, linkFor } from '../js/lib/links.js';
 
 const require = createRequire(`${process.env.HOME}/code-tools/editor/package.json`);
@@ -28,5 +28,11 @@ await env.withSecurityRulesDisabled(async context => {
   await putOut(deps, { bookTitle: 'A Made-up Book', fileName: '02-tide.md', source: chapter(2, 'The Tide'), closesAt: inDays(7) });
   await fs.updateDoc(fs.doc(db, 'books/a-made-up-book/chapters/ch-02'), { closesAt: inDays(-1) });
   await putOut(deps, { bookTitle: 'Another Made-up Book', fileName: '01-harbor.md', source: chapter(1, 'The Return'), closesAt: inDays(7) });
+  if (process.argv[3] !== 'no-series') {
+    await saveSeries(deps, { title: 'Series Two', author: '', order: 2 });
+    await saveSeries(deps, { title: 'Series One', author: 'Author A', order: 1 });
+    const one = (await store.listSeries()).find(s => s.title === 'Series One');
+    await placeBook(deps, { bookId: 'another-made-up-book', seriesId: one.id, place: 1 });
+  }
 });
 await env.cleanup();

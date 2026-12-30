@@ -8,7 +8,8 @@ import { formatClosing, isOpen } from './lib/dates.js';
 import { buildThreads, threadsBy, threadWith } from './lib/threads.js';
 import { draftKey, saveDraft, loadDraft, clearDraft } from './lib/drafts.js';
 import { insertMark } from './lib/insert.js';
-import { loadClosedBooks, setBookClosed } from './lib/closed-books.js';
+import { loadClosedBooks, setBookClosed, loadClosedSeries, setSeriesClosed } from './lib/closed-books.js';
+import { groupBooks, booksToSearch } from './lib/series.js';
 import { neighbors, arrowStep, chapterLabel, splitLabel } from './lib/navigation.js';
 import { h } from './ui/dom.js';
 import { pageBusy } from './ui/busy-view.js';
@@ -132,9 +133,10 @@ async function route() {
 
 async function showList() {
   message('Loading…');
-  const books = await store.listBooks();
+  const [books, series] = await Promise.all([store.listBooks(), store.listSeries()]);
   for (const book of books) bookTitles.set(book.id, book.title);
-  const sections = await Promise.all(books.map(async book => {
+  const bookRows = new Map(); // only the books with chapters to show
+  await Promise.all(books.map(async book => {
     const chapters = await store.listChapters(book.id);
     chapterLists.set(book.id, chapters);
     const rows = await Promise.all(chapters.map(async chapter => {
@@ -147,37 +149,56 @@ async function showList() {
         h('button', { type: 'button', class: open ? 'button fill' : 'button', onclick: () => toChapter(book.id, chapter.id) }, 'Read'),
       );
     }));
-    return rows.length ? bookSection(book, rows) : null;
+    if (rows.length) bookRows.set(book.id, rows);
   }));
-  const found = sections.filter(Boolean);
-  if (found.length) {
-    setFind({
-      heading: 'Find in your open books', from: 'your open books', named: true, nothing: 'Open a book to search it.',
-      chapters: () => {
-        const closed = loadClosedBooks(storage);
-        return books.filter(book => !closed.has(book.id)).flatMap(book => chapterLists.get(book.id).map(c => (
-          { bookId: book.id, bookTitle: book.title, chId: c.id, label: chapterLabel(c), text: c.text })));
-      },
-    });
-  }
-  main.replaceChildren(...(found.length ? found : [h('div', { class: 'notice' }, h('p', {}, 'Nothing is out for comment just now.'))]));
+  const groups = groupBooks(series, books.filter(book => bookRows.has(book.id))).filter(g => g.books.length);
+  if (!groups.length) return main.replaceChildren(h('div', { class: 'notice' }, h('p', {}, 'Nothing is out for comment just now.')));
+  const inSeries = groups.some(g => g.series);
+  setFind({
+    heading: 'Find in your open books', from: 'your open books', named: true,
+    nothing: inSeries ? 'Open a series and a book to search it.' : 'Open a book to search it.',
+    chapters: () => booksToSearch(groups, loadClosedSeries(storage), loadClosedBooks(storage))
+      .flatMap(book => chapterLists.get(book.id).map(c => (
+        { bookId: book.id, bookTitle: book.title, chId: c.id, label: chapterLabel(c), text: c.text }))),
+  });
+  main.replaceChildren(...groups.flatMap(group => {
+    const sections = group.books.map(book => bookSection(book, bookRows.get(book.id), inSeries ? 'h3' : 'h2'));
+    if (group.series) return [seriesSection(group.series, sections)];
+    return inSeries ? [h('section', {}, h('h2', {}, 'Other books'), h('div', { class: 'series-books' }, sections))] : sections;
+  }));
 }
 
+const counted = (n, one, many) => ` · ${n} ${n === 1 ? one : many}`;
+
 /** One book on the list; its title opens and closes it. */
-function bookSection(book, rows) {
-  const list = h('ul', { class: 'chapters' }, rows);
+function bookSection(book, rows, level) {
+  return folding(h('ul', { class: 'chapters' }, rows), {
+    level, name: [book.title], count: counted(rows.length, 'chapter', 'chapters'),
+    closed: loadClosedBooks(storage).has(book.id), remember: closed => setBookClosed(storage, book.id, closed),
+  });
+}
+
+/** One series on the list, with its books inside it. */
+function seriesSection({ id, title, author }, sections) {
+  return folding(h('div', { class: 'series-books' }, sections), {
+    level: 'h2', name: [title, author ? h('span', { class: 'quiet' }, ` · ${author}`) : null], count: counted(sections.length, 'book', 'books'),
+    closed: loadClosedSeries(storage).has(id), remember: closed => setSeriesClosed(storage, id, closed),
+  });
+}
+
+/** A heading that shows and hides what is under it; the count shows only while it is closed. */
+function folding(list, { level, name, count, closed, remember }) {
   const arrow = h('span', { class: 'arrow', 'aria-hidden': 'true' });
-  const count = h('span', { class: 'quiet' }, ` · ${rows.length} chapter${rows.length === 1 ? '' : 's'}`);
-  const title = h('button', { type: 'button', class: 'book-toggle', onclick: () => show(!list.hidden, true) }, arrow, book.title, count);
-  function show(closed, remember) {
-    list.hidden = closed;
-    count.hidden = !closed;
-    arrow.textContent = closed ? '▸' : '▾';
-    title.setAttribute('aria-expanded', String(!closed));
-    if (remember) setBookClosed(storage, book.id, closed);
+  const total = h('span', { class: 'quiet' }, count);
+  const toggle = h('button', { type: 'button', class: 'fold', onclick: () => { show(!list.hidden); remember(list.hidden); } }, arrow, name, total);
+  function show(close) {
+    list.hidden = close;
+    total.hidden = !close;
+    arrow.textContent = close ? '▸' : '▾';
+    toggle.setAttribute('aria-expanded', String(!close));
   }
-  show(loadClosedBooks(storage).has(book.id), false);
-  return h('section', {}, h('h2', {}, title), list);
+  show(closed);
+  return h('section', {}, h(level, {}, toggle), list);
 }
 
 function showChapter(bookId, chId) {
