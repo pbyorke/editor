@@ -2,13 +2,14 @@
 import { startFirebase, isLocal } from './firebase.js';
 import { createStore } from './store.js';
 import { createHistory } from './lib/history.js';
-import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook, addDrawing, removeDrawing } from './lib/flows.js';
+import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook, addDrawing, removeDrawing, saveSeries, removeSeries, placeBook } from './lib/flows.js';
 import { offerFiles, shownName, markdownFiles } from './lib/chapter-file.js';
 import { stripComments } from './lib/comment-file.js';
 import { closingInstant, formatClosing, formatStamp, isOpen } from './lib/dates.js';
 import { newCode, newEditorId, linkFor, cleanName } from './lib/links.js';
 import { safeStorage } from './lib/safe-storage.js';
 import { NEW_BOOK, nextChoice, chosenTitle } from './lib/book-choice.js';
+import { groupBooks, nextPlace } from './lib/series.js';
 import { buildThreads } from './lib/threads.js';
 import { excerpt } from './lib/excerpt.js';
 import { h } from './ui/dom.js';
@@ -28,6 +29,7 @@ const REASONS = {
   'no-book': 'Type a book title.',
   'reserved-marks': 'The text itself contains ⟦ or ⟧.',
   'name-in-use': 'A book with a different title already uses that name inside the app (it may have been renamed). Choose it in the Book box.',
+  'no-place': 'Type the book’s number in its series: a whole number, 1 or more.',
   'past-date': 'Choose a closing date that has not passed.',
 };
 const fakeHistory = isLocal() && new URLSearchParams(location.search).get('history') === 'fake';
@@ -107,10 +109,11 @@ async function showManager(user) {
 
   const keyBox = h('section');
   const putBox = h('section');
+  const seriesBox = h('section');
   const chapterBox = h('section');
   const cleanBox = h('section');
   const editorBox = h('section');
-  main.replaceChildren(log, keyBox, putBox, chapterBox, cleanBox, editorBox);
+  main.replaceChildren(log, keyBox, putBox, seriesBox, chapterBox, cleanBox, editorBox);
 
   // The GitHub key stays in this browser.
   function drawKey() {
@@ -131,10 +134,41 @@ async function showManager(user) {
       }), true)));
   }
 
+  // As last fetched, for the choices of series.
+  let series = [], books = [];
+  const whole = field => (field.value === '' ? NaN : Number(field.value));
+  const placeField = (value, label) => h('input', { type: 'number', min: 1, step: 1, class: 'short', value: String(value), 'aria-label': label });
+
+  /** The choice of a series, and the book's number in it. now: where the book is already. */
+  function shelfFields(now = {}) {
+    const place = placeField('', 'Number in the series');
+    const select = h('select', { 'aria-label': 'Series', onchange: () => fill() });
+    const others = () => books.filter(b => b.id !== now.id);
+    function fill() {
+      place.hidden = !select.value;
+      if (select.value) place.value = String(select.value === now.seriesId ? now.place : nextPlace(others(), select.value));
+    }
+    function draw(chosen = select.value) {
+      select.replaceChildren(h('option', { value: '' }, 'No series'),
+        ...groupBooks(series, []).map(g => h('option', { value: g.series.id }, g.series.title)));
+      select.value = series.some(s => s.id === chosen) ? chosen : '';
+      place.hidden = !select.value;
+    }
+    draw(now.seriesId ?? '');
+    fill();
+    return { select, place, draw, fill, value: () => ({ seriesId: select.value || null, place: whole(place) }) };
+  }
+
   // Putting out.
   let chosen = [];
-  const bookSelect = h('select', { 'aria-label': 'Book', onchange: () => { newBook.hidden = bookSelect.value !== NEW_BOOK; } });
+  const bookSelect = h('select', { 'aria-label': 'Book', onchange: () => { newShelf.fill(); showNewBook(); } });
   const newBook = h('input', { placeholder: 'New book title', 'aria-label': 'New book title', hidden: true });
+  const newShelf = shelfFields();
+  const newShelfLine = h('label', { hidden: true }, 'Series, and the book’s number in it', h('span', { class: 'actions shelf' }, newShelf.select, newShelf.place));
+  const showNewBook = () => {
+    newBook.hidden = bookSelect.value !== NEW_BOOK;
+    newShelfLine.hidden = newBook.hidden || !series.length;
+  };
   const closes = h('input', { type: 'date', value: day(new Date(Date.now() + 7 * 86400000)), 'aria-label': 'Close on' });
   const offered = h('ul', { class: 'rows', hidden: true });
   const choose = async event => {
@@ -157,7 +191,7 @@ async function showManager(user) {
       h('label', {}, 'Choose files', h('input', { type: 'file', multiple: true, onchange: choose })),
       h('label', {}, 'or a folder', h('input', { type: 'file', webkitdirectory: true, onchange: choose })),
       offered,
-      h('label', {}, 'Book', bookSelect), newBook,
+      h('label', {}, 'Book', bookSelect), newBook, newShelfLine,
       h('label', {}, 'Close on', closes),
       keyWarnings[0],
       h('div', {}, button('Put out', act(async () => {
@@ -167,8 +201,10 @@ async function showManager(user) {
         if (new Set(numbers).size !== numbers.length) throw new Error('Two ticked files have the same chapter number.');
         const bookTitle = chosenTitle(bookSelect.value, newBook.value);
         const closesAt = closingInstant(closes.value);
+        const { seriesId, place } = newShelf.value();
+        const shelf = bookSelect.value === NEW_BOOK && seriesId ? { seriesId, place } : null;
         for (const c of picked) {
-          const input = { bookTitle, closesAt, fileName: c.file.name, source: c.file.text, title: c.title.value, number: c.number.value === '' ? NaN : Number(c.number.value) };
+          const input = { bookTitle, closesAt, shelf, fileName: c.file.name, source: c.file.text, title: c.title.value, number: c.number.value === '' ? NaN : Number(c.number.value) };
           const named = shownName(c.file);
           try {
             let result = await putOut(deps(), input);
@@ -230,18 +266,56 @@ async function showManager(user) {
     );
   }
 
+  // What is typed for a new series stays while the lists are redrawn.
+  const addTitle = h('input', { placeholder: 'New series title', maxLength: 120, 'aria-label': 'New series title' });
+  const addAuthor = h('input', { placeholder: 'Author', maxLength: 60, 'aria-label': 'Author of the new series' });
+  const addOrder = placeField(1, 'Order of the new series');
+  const addSeries = h('div', { class: 'panel actions' }, addTitle, addAuthor, addOrder, button('Add series', act(async () => {
+    await saveSeries(deps(), { title: addTitle.value, author: addAuthor.value, order: whole(addOrder) });
+    report(`Added the series ${addTitle.value.trim()}.`);
+    addTitle.value = addAuthor.value = '';
+  }), true));
+
+  function drawSeries() {
+    if (!addTitle.value.trim()) addOrder.value = String(Math.max(0, ...series.map(s => s.order)) + 1);
+    const rows = groupBooks(series, books).filter(g => g.series).map(({ series: one, books: inside }) => {
+      const title = h('input', { value: one.title, maxLength: 120, 'aria-label': `Title of ${one.title}` });
+      const author = h('input', { value: one.author, placeholder: 'Author', maxLength: 60, 'aria-label': `Author of ${one.title}` });
+      const order = placeField(one.order, `Order of ${one.title}`);
+      return h('li', {}, title, author, order,
+        button('Save', act(async () => {
+          await saveSeries(deps(), { id: one.id, title: title.value, author: author.value, order: whole(order) });
+          report(`Saved the series ${title.value.trim()}.`);
+        })),
+        inside.length ? null : button('Remove', act(async () => {
+          if (!confirm(`Remove the series ${one.title}? It has no books.`)) return;
+          await removeSeries(deps(), { id: one.id });
+          report(`Removed the series ${one.title}.`);
+        })));
+    });
+    seriesBox.replaceChildren(
+      h('h2', {}, 'Series'),
+      h('p', { class: 'quiet' }, 'The number sets the order on the reviewers’ page. A series appears there once one of its books is out.'),
+      rows.length ? h('ul', { class: 'rows' }, rows) : '', addSeries);
+  }
+
   async function drawChapters() {
-    const books = await store.listBooks();
+    [books, series] = await Promise.all([store.listBooks(), store.listSeries()]);
+    drawSeries();
+    const groups = groupBooks(series, books);
+    const option = b => h('option', { value: b.title }, b.title);
     const current = bookSelect.value;
     bookSelect.replaceChildren(
       h('option', { value: '' }, 'Choose a book…'),
-      ...books.map(b => h('option', { value: b.title }, b.title)),
+      ...(series.length ? groups.filter(g => g.books.length).map(g => h('optgroup', { label: g.series?.title ?? 'Other books' }, g.books.map(option))) : books.map(option)),
       h('option', { value: NEW_BOOK }, 'New book…'),
     );
     bookSelect.value = nextChoice(current, newBook.value, books.map(b => b.title));
-    newBook.hidden = bookSelect.value !== NEW_BOOK;
+    newShelf.draw();
+    showNewBook();
 
-    const sections = await Promise.all(books.map(async book => {
+    const sections = new Map();
+    await Promise.all(books.map(async book => {
       const chapters = await store.listChapters(book.id, { all: true });
       const selected = new Map();
       const rows = await Promise.all(chapters.map(async chapter => {
@@ -332,9 +406,18 @@ async function showManager(user) {
           report(`The book is now called ${newTitle.value.trim()}.`);
         }), true),
         button('Cancel', () => { renaming.hidden = true; newTitle.value = book.title; }));
-      return h('div', {}, h('h3', {}, book.title),
-        h('p', {}, button('Rename book', () => { renaming.hidden = false; newTitle.select(); })),
-        renaming, h('ul', { class: 'rows' }, rows),
+      const shelf = shelfFields(book);
+      const placing = h('div', { class: 'panel actions shelf', hidden: true }, shelf.select, shelf.place,
+        button('Save series', act(async () => {
+          await placeBook(deps(), { bookId: book.id, ...shelf.value() });
+          report(`Saved the series of ${book.title}.`);
+        }), true),
+        button('Cancel', () => { placing.hidden = true; shelf.draw(book.seriesId ?? ''); shelf.fill(); }));
+      sections.set(book.id, h('div', {}, h(series.length ? 'h4' : 'h3', {}, book.title),
+        h('p', { class: 'actions' },
+          button('Rename book', () => { renaming.hidden = false; newTitle.select(); }),
+          series.length ? button('Series…', () => { placing.hidden = false; shelf.select.focus(); }) : null),
+        renaming, placing, h('ul', { class: 'rows' }, rows),
         selected.size > 1 ? h('p', {}, button('Take back the selected chapters', act(async () => {
           const files = [];
           for (const [tick, where] of selected) {
@@ -346,13 +429,17 @@ async function showManager(user) {
           report(files.length === 1
             ? `Downloaded ${files[0].name}. Look in your Downloads folder.`
             : `Downloaded ${files.length} chapters in one .zip file. Look in your Downloads folder.`);
-        }))) : null);
+        }))) : null));
     }));
+    const shown = groups.flatMap(g => [
+      series.length ? h('h3', {}, g.series?.title ?? 'Other books') : '',
+      ...(g.books.length ? g.books.map(b => sections.get(b.id)) : [h('p', { class: 'quiet' }, 'No books yet.')]),
+    ]);
     chapterBox.replaceChildren(
       h('h2', {}, 'Chapters'),
       h('p', { class: 'quiet' }, 'A clean copy is only a download without comments. Comments stay here until a chapter is taken back and put out again.'),
       keyWarnings[1],
-      ...(sections.length ? sections : [h('p', { class: 'quiet' }, 'Nothing has been put out yet.')]),
+      ...(books.length ? shown : [h('p', { class: 'quiet' }, 'Nothing has been put out yet.')]),
     );
     showKeyWarnings();
   }

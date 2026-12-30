@@ -5,6 +5,7 @@ header { background: #2f3b4a; color: #fff; padding: 12px 18px; display: flex; ju
 main { max-width: 1040px; margin: 0 auto; padding: 18px; }
 h2 { font-size: 1.1rem; margin: 18px 0 6px; }
 h3 { font-size: 1rem; margin: 22px 0 6px; }
+h4 { font-size: 1rem; margin: 14px 0 6px; }
 .fold { font: inherit; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; width: 100%; padding: 6px 0; }
 .fold .arrow { display: inline-block; width: 1.5rem; font-size: 1.7em; line-height: 0; vertical-align: -.08em; color: #2f6fb0; }
 .series-books { padding-left: 1.5rem; }
@@ -119,6 +120,9 @@ section { margin-bottom: 12px; }
 .panel.actions input { flex: 1 1 200px; width: auto; }
 input[type="checkbox"] { width: auto; }
 input.short { width: 5.5em; }
+p.actions { margin-bottom: 8px; }
+.shelf select { flex: 0 1 260px; width: auto; }
+.panel.actions input.short { flex: 0 0 5.5em; width: 5.5em; }
 input.date { width: auto; }
 .rows li > input:not([type="checkbox"]):not(.short) { flex: 2 1 220px; width: auto; }
 .rows .name { min-width: 0; overflow-wrap: anywhere; }
