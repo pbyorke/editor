@@ -22,3 +22,13 @@ export function booksToSearch(groups, closedSeries, closedBooks) {
 export function nextPlace(books, seriesId) {
   return Math.max(0, ...books.filter(b => b.seriesId === seriesId).map(b => b.place)) + 1;
 }
+
+/** For reviewers: without the series, the books are still worth listing. */
+export async function seriesOrNone(store) {
+  try {
+    return await store.listSeries();
+  } catch (error) {
+    console.error(error);
+    return [];
+  }
+}

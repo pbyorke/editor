@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { groupBooks, booksToSearch, nextPlace } from '../js/lib/series.js';
+import { groupBooks, booksToSearch, nextPlace, seriesOrNone } from '../js/lib/series.js';
 
 const two = { id: 's2', title: 'Series Two', author: '', order: 2 };
 const one = { id: 's1', title: 'Series One', author: 'Author A', order: 1 };
@@ -30,4 +30,10 @@ test('the next place follows the highest in that series', () => {
   const books = [book('a', 's1', 4), book('b', 's1', 1), book('c', 's2', 9), book('d')];
   assert.equal(nextPlace(books, 's1'), 5);
   assert.equal(nextPlace(books, 'empty'), 1);
+});
+test('when the series cannot be read the books are still listed, as with no series', async t => {
+  t.mock.method(console, 'error', () => {});
+  assert.deepEqual(await seriesOrNone({ listSeries: async () => { throw new Error('refused'); } }), []);
+  assert.deepEqual(await seriesOrNone({}), []); // an older copy of the store, still in the browser
+  assert.deepEqual(await seriesOrNone({ listSeries: async () => [one] }), [one]);
 });

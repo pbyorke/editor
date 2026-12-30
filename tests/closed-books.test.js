@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadClosedBooks, setBookClosed, loadClosedSeries, setSeriesClosed } from '../js/lib/closed-books.js';
+import { loadClosedBooks, setBookClosed, loadClosedSeries, setSeriesClosed } from '../js/lib/closed.js';
 import { safeStorage } from '../js/lib/safe-storage.js';
 
 test('every book starts open', () => {

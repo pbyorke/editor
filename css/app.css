@@ -6,8 +6,8 @@ main { max-width: 1040px; margin: 0 auto; padding: 18px; }
 h2 { font-size: 1.1rem; margin: 18px 0 6px; }
 h3 { font-size: 1rem; margin: 22px 0 6px; }
 h4 { font-size: 1rem; margin: 14px 0 6px; }
-.fold { font: inherit; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; width: 100%; padding: 6px 0; }
-.fold .arrow { display: inline-block; width: 1.5rem; font-size: 1.7em; line-height: 0; vertical-align: -.08em; color: #2f6fb0; }
+.fold, .book-toggle { font: inherit; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; width: 100%; padding: 6px 0; }
+.fold .arrow, .book-toggle .arrow { display: inline-block; width: 1.5rem; font-size: 1.7em; line-height: 0; vertical-align: -.08em; color: #2f6fb0; }
 .series-books { padding-left: 1.5rem; }
 .series-books h3 { margin: 12px 0 6px; }
 .notice { background: #fff; border: 1px solid #ccc8be; border-radius: 10px; padding: 22px; display: grid; gap: 14px; justify-items: start; }

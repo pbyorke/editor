@@ -8,8 +8,8 @@ import { formatClosing, isOpen } from './lib/dates.js';
 import { buildThreads, threadsBy, threadWith } from './lib/threads.js';
 import { draftKey, saveDraft, loadDraft, clearDraft } from './lib/drafts.js';
 import { insertMark } from './lib/insert.js';
-import { loadClosedBooks, setBookClosed, loadClosedSeries, setSeriesClosed } from './lib/closed-books.js';
-import { groupBooks, booksToSearch } from './lib/series.js';
+import { loadClosedBooks, setBookClosed, loadClosedSeries, setSeriesClosed } from './lib/closed.js';
+import { groupBooks, booksToSearch, seriesOrNone } from './lib/series.js';
 import { neighbors, arrowStep, chapterLabel, splitLabel } from './lib/navigation.js';
 import { h } from './ui/dom.js';
 import { pageBusy } from './ui/busy-view.js';
@@ -133,7 +133,7 @@ async function route() {
 
 async function showList() {
   message('Loading…');
-  const [books, series] = await Promise.all([store.listBooks(), store.listSeries()]);
+  const [books, series] = await Promise.all([store.listBooks(), seriesOrNone(store)]);
   for (const book of books) bookTitles.set(book.id, book.title);
   const bookRows = new Map(); // only the books with chapters to show
   await Promise.all(books.map(async book => {

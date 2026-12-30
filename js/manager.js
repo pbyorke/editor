@@ -276,15 +276,20 @@ async function showManager(user) {
     addTitle.value = addAuthor.value = '';
   }), true));
 
+  const typed = new Map(); // changes to a series not saved yet, kept while the lists are redrawn
   function drawSeries() {
     if (!addTitle.value.trim()) addOrder.value = String(Math.max(0, ...series.map(s => s.order)) + 1);
     const rows = groupBooks(series, books).filter(g => g.series).map(({ series: one, books: inside }) => {
-      const title = h('input', { value: one.title, maxLength: 120, 'aria-label': `Title of ${one.title}` });
-      const author = h('input', { value: one.author, placeholder: 'Author', maxLength: 60, 'aria-label': `Author of ${one.title}` });
-      const order = placeField(one.order, `Order of ${one.title}`);
+      const now = typed.get(one.id) ?? one;
+      const keep = () => typed.set(one.id, { title: title.value, author: author.value, order: order.value });
+      const title = h('input', { value: now.title, oninput: () => keep(), maxLength: 120, 'aria-label': `Title of ${one.title}` });
+      const author = h('input', { value: now.author, oninput: () => keep(), placeholder: 'Author', maxLength: 60, 'aria-label': `Author of ${one.title}` });
+      const order = placeField(now.order, `Order of ${one.title}`);
+      order.addEventListener('input', keep);
       return h('li', {}, title, author, order,
         button('Save', act(async () => {
           await saveSeries(deps(), { id: one.id, title: title.value, author: author.value, order: whole(order) });
+          typed.delete(one.id);
           report(`Saved the series ${title.value.trim()}.`);
         })),
         inside.length ? null : button('Remove', act(async () => {
