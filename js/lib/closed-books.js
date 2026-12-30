@@ -1,18 +1,24 @@
-// Which books a reviewer has closed on the chapter list, remembered in this browser.
-const KEY = 'editor.closedBooks';
+// Which books and series a reviewer has closed on the chapter list, remembered in this browser.
+const BOOKS = 'editor.closedBooks';
+const SERIES = 'editor.closedSeries';
 
-export function loadClosedBooks(storage) {
+function load(storage, key) {
   try {
-    const ids = JSON.parse(storage.get(KEY));
+    const ids = JSON.parse(storage.get(key));
     return new Set(Array.isArray(ids) ? ids : []);
   } catch {
     return new Set();
   }
 }
 
-export function setBookClosed(storage, bookId, closed) {
-  const ids = loadClosedBooks(storage);
-  if (closed) ids.add(bookId);
-  else ids.delete(bookId);
-  storage.set(KEY, JSON.stringify([...ids]));
+function set(storage, key, id, closed) {
+  const ids = load(storage, key);
+  if (closed) ids.add(id);
+  else ids.delete(id);
+  storage.set(key, JSON.stringify([...ids]));
 }
+
+export const loadClosedBooks = storage => load(storage, BOOKS);
+export const setBookClosed = (storage, bookId, closed) => set(storage, BOOKS, bookId, closed);
+export const loadClosedSeries = storage => load(storage, SERIES);
+export const setSeriesClosed = (storage, seriesId, closed) => set(storage, SERIES, seriesId, closed);

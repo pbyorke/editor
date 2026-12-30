@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadClosedBooks, setBookClosed } from '../js/lib/closed-books.js';
+import { loadClosedBooks, setBookClosed, loadClosedSeries, setSeriesClosed } from '../js/lib/closed-books.js';
 import { safeStorage } from '../js/lib/safe-storage.js';
 
 test('every book starts open', () => {
@@ -27,4 +27,12 @@ test('blocked browser storage still works for the visit', () => {
   const s = safeStorage({ getItem: blocked, setItem: blocked, removeItem: blocked });
   setBookClosed(s, 'first', true);
   assert.deepEqual([...loadClosedBooks(s)], ['first']);
+});
+test('closed series are remembered apart from closed books', () => {
+  const s = safeStorage(null);
+  setBookClosed(s, 'same', true);
+  assert.deepEqual([...loadClosedSeries(s)], []);
+  setSeriesClosed(s, 'one', true);
+  assert.deepEqual([...loadClosedSeries(s)], ['one']);
+  assert.deepEqual([...loadClosedBooks(s)], ['same']);
 });
