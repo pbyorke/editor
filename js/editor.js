@@ -8,6 +8,7 @@ import { formatClosing, isOpen } from './lib/dates.js';
 import { buildThreads, threadsBy, threadWith } from './lib/threads.js';
 import { draftKey, saveDraft, loadDraft, clearDraft } from './lib/drafts.js';
 import { insertMark } from './lib/insert.js';
+import { loadClosedBooks, setBookClosed } from './lib/closed-books.js';
 import { neighbors, arrowStep, chapterLabel, splitLabel } from './lib/navigation.js';
 import { h } from './ui/dom.js';
 import { pageBusy } from './ui/busy-view.js';
@@ -120,10 +121,27 @@ async function showList() {
         h('button', { type: 'button', class: open ? 'button fill' : 'button', onclick: () => toChapter(book.id, chapter.id) }, 'Read'),
       );
     }));
-    return rows.length ? h('section', {}, h('h2', {}, book.title), h('ul', { class: 'chapters' }, rows)) : null;
+    return rows.length ? bookSection(book, rows) : null;
   }));
   const found = sections.filter(Boolean);
   main.replaceChildren(...(found.length ? found : [h('div', { class: 'notice' }, h('p', {}, 'Nothing is out for comment just now.'))]));
+}
+
+/** One book on the list; its title opens and closes it. */
+function bookSection(book, rows) {
+  const list = h('ul', { class: 'chapters' }, rows);
+  const arrow = h('span', { 'aria-hidden': 'true' });
+  const count = h('span', { class: 'quiet' }, ` · ${rows.length} chapter${rows.length === 1 ? '' : 's'}`);
+  const title = h('button', { type: 'button', class: 'book-toggle', onclick: () => show(!list.hidden, true) }, arrow, book.title, count);
+  function show(closed, remember) {
+    list.hidden = closed;
+    count.hidden = !closed;
+    arrow.textContent = closed ? '▸ ' : '▾ ';
+    title.setAttribute('aria-expanded', String(!closed));
+    if (remember) setBookClosed(storage, book.id, closed);
+  }
+  show(loadClosedBooks(storage).has(book.id), false);
+  return h('section', {}, h('h2', {}, title), list);
 }
 
 function showChapter(bookId, chId) {

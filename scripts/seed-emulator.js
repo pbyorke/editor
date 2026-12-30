@@ -27,5 +27,6 @@ await env.withSecurityRulesDisabled(async context => {
   await putOut(deps, { bookTitle: 'A Made-up Book', fileName: '01-harbor.md', source: chapter(1, 'The Harbor'), closesAt: inDays(7) });
   await putOut(deps, { bookTitle: 'A Made-up Book', fileName: '02-tide.md', source: chapter(2, 'The Tide'), closesAt: inDays(7) });
   await fs.updateDoc(fs.doc(db, 'books/a-made-up-book/chapters/ch-02'), { closesAt: inDays(-1) });
+  await putOut(deps, { bookTitle: 'Another Made-up Book', fileName: '01-harbor.md', source: chapter(1, 'The Return'), closesAt: inDays(7) });
 });
 await env.cleanup();
