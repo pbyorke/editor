@@ -6,6 +6,7 @@ main { max-width: 1040px; margin: 0 auto; padding: 18px; }
 h2 { font-size: 1.1rem; margin: 18px 0 6px; }
 h3 { font-size: 1rem; margin: 22px 0 6px; }
 .book-toggle { font: inherit; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; width: 100%; padding: 6px 0; }
+.book-toggle .arrow { display: inline-block; width: 1.5rem; font-size: 1.7em; line-height: 0; vertical-align: -.08em; color: #2f6fb0; }
 .notice { background: #fff; border: 1px solid #ccc8be; border-radius: 10px; padding: 22px; display: grid; gap: 14px; justify-items: start; }
 .quiet { color: #6d6d6d; font-size: .9rem; }
 .open { color: #1c7a3d; font-size: .9rem; }

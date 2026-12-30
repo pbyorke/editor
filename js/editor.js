@@ -130,13 +130,13 @@ async function showList() {
 /** One book on the list; its title opens and closes it. */
 function bookSection(book, rows) {
   const list = h('ul', { class: 'chapters' }, rows);
-  const arrow = h('span', { 'aria-hidden': 'true' });
+  const arrow = h('span', { class: 'arrow', 'aria-hidden': 'true' });
   const count = h('span', { class: 'quiet' }, ` · ${rows.length} chapter${rows.length === 1 ? '' : 's'}`);
   const title = h('button', { type: 'button', class: 'book-toggle', onclick: () => show(!list.hidden, true) }, arrow, book.title, count);
   function show(closed, remember) {
     list.hidden = closed;
     count.hidden = !closed;
-    arrow.textContent = closed ? '▸ ' : '▾ ';
+    arrow.textContent = closed ? '▸' : '▾';
     title.setAttribute('aria-expanded', String(!closed));
     if (remember) setBookClosed(storage, book.id, closed);
   }
