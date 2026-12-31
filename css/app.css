@@ -140,3 +140,14 @@ input.date { width: auto; }
 .comments-panel { flex: 1 0 100%; background: #f8f6f1; border-radius: 8px; padding: 10px; }
 .comments-panel .card:last-child { margin-bottom: 0; }
 .context { font-family: Georgia, "Times New Roman", serif; font-style: italic; color: #555; margin-bottom: 6px; }
+/* Correcting a chapter */
+.correcting { max-width: 720px; }
+.para { background: #fff; border: 1px solid #ccc8be; border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; }
+.para .body-text { font-family: Georgia, "Times New Roman", serif; font-size: 1.08rem; line-height: 1.7; overflow-wrap: break-word; margin: 6px 0; }
+.para .body-text > * { margin-bottom: 8px; }
+.para .body-text hr { border: 0; text-align: center; }
+.para .body-text hr::after { content: "* * *"; color: #888; }
+.para .body-text .note { white-space: pre-wrap; }
+.para textarea { margin-bottom: 8px; line-height: 1.5; }
+.para .comments-panel { margin-top: 10px; }
+.done { display: inline-flex; align-items: center; gap: 6px; padding: 6px 0; }

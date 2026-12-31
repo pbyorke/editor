@@ -6,8 +6,9 @@ import { h } from './dom.js';
  * context, if given, says which words each comment follows.
  * onShow, if given, makes each comment's number a button that shows its spot in the text.
  * empty, if given, is what to say when there are no comments to list.
+ * footer, if given, adds something under each comment's box.
  */
-export function renderComments(el, { threads, editorId, open, active, onReply, onEdit, onDelete, onShow, context, empty }) {
+export function renderComments(el, { threads, editorId, open, active, onReply, onEdit, onDelete, onShow, context, empty, footer }) {
   if (!threads.length) {
     el.replaceChildren(h('p', { class: 'quiet' }, empty ?? (open ? 'No comments yet.' : 'No comments.')));
     return;
@@ -28,5 +29,6 @@ export function renderComments(el, { threads, editorId, open, active, onReply, o
     h('div', { 'data-id': t.root.id }, entry(t.root, t.number)),
     t.replies.map(r => h('div', { class: 'reply', 'data-id': r.id }, entry(r))),
     open ? link('Reply', () => onReply(t)) : null,
+    footer?.(t),
   )));
 }
