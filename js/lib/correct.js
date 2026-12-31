@@ -67,6 +67,12 @@ export async function setDone(deps, { bookId, chId, round, commentId, done }) {
   });
 }
 
+/** Puts a chapter on the list of those waiting to be checked, or takes it off. */
+export async function setSent(deps, { bookId, chId, round, sent }) {
+  await mustBeClosed(deps, { bookId, chId, round });
+  return deps.store.changeDraft(bookId, chId, round, draft => ({ ...draft, sent }));
+}
+
 export function listChanges(source, edits) {
   const { parts } = splitParagraphs(source);
   return Object.keys(edits).map(Number).sort((a, b) => a - b)

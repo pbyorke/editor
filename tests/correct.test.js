@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadCorrections, saveParagraph, setDone, listChanges, putOutCorrections } from '../js/lib/correct.js';
+import { loadCorrections, saveParagraph, setDone, setSent, listChanges, putOutCorrections } from '../js/lib/correct.js';
 
 const now = new Date(2026, 11, 20), later = new Date(2026, 11, 30);
 const where = { bookId: 'my-book', chId: 'ch-01' };
@@ -120,4 +120,15 @@ test('an edit cannot turn the top of a chapter into front matter', async () => {
   w.draft = { round: 1, version: 1, edits: { 0: '' }, done: [] };
   await assert.rejects(w.put(1), /hide the top of the chapter/);
   assert.equal(w.puts.length, 0);
+});
+test('a chapter is sent for checking, with or without changes, and taken off the list', async () => {
+  const w = world();
+  const send = sent => setSent(w.deps, { ...where, round: 1, sent });
+  assert.equal((await send(true)).sent, true);
+  assert.equal((await w.save(1, 'x')).sent, true);
+  assert.equal((await send(false)).sent, false);
+  assert.deepEqual(w.draft.edits, { 1: 'x' });
+});
+test('an open chapter cannot be sent', async () => {
+  await assert.rejects(setSent(world(plain, { closesAt: later }).deps, { ...where, round: 1, sent: true }), /open\. Close it first/);
 });
