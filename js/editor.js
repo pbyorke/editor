@@ -18,6 +18,7 @@ import { renderComments } from './ui/comments-view.js';
 import { createScrollBar } from './ui/scroll-bar.js';
 import { createFinder } from './ui/find-view.js';
 import { drawingImage } from './ui/drawing-view.js';
+import { folding } from './ui/folding.js';
 import { drawingAlt } from './lib/drawing.js';
 
 const NO_LINK = 'Please open the link you were sent.';
@@ -164,7 +165,7 @@ async function showList() {
   main.replaceChildren(...groups.flatMap(group => {
     const sections = group.books.map(book => bookSection(book, bookRows.get(book.id), inSeries ? 'h3' : 'h2'));
     if (group.series) return [seriesSection(group.series, sections)];
-    return inSeries ? [h('section', {}, h('h2', {}, 'Other books'), h('div', { class: 'series-books' }, sections))] : sections;
+    return inSeries ? [h('section', {}, h('h2', { class: 'series-title' }, 'Other books'), h('div', { class: 'series-books' }, sections))] : sections;
   }));
 }
 
@@ -181,24 +182,9 @@ function bookSection(book, rows, level) {
 /** One series on the list, with its books inside it. */
 function seriesSection({ id, title, author }, sections) {
   return folding(h('div', { class: 'series-books' }, sections), {
-    level: 'h2', name: [title, author ? h('span', { class: 'quiet' }, ` · ${author}`) : null], count: counted(sections.length, 'book', 'books'),
+    level: 'h2', className: 'series-title', name: [title, author ? h('span', { class: 'quiet' }, ` · ${author}`) : null], count: counted(sections.length, 'book', 'books'),
     closed: loadClosedSeries(storage).has(id), remember: closed => setSeriesClosed(storage, id, closed),
   });
-}
-
-/** A heading that shows and hides what is under it; the count shows only while it is closed. */
-function folding(list, { level, name, count, closed, remember }) {
-  const arrow = h('span', { class: 'arrow', 'aria-hidden': 'true' });
-  const total = h('span', { class: 'quiet' }, count);
-  const toggle = h('button', { type: 'button', class: 'fold', onclick: () => { show(!list.hidden); remember(list.hidden); } }, arrow, name, total);
-  function show(close) {
-    list.hidden = close;
-    total.hidden = !close;
-    arrow.textContent = close ? '▸' : '▾';
-    toggle.setAttribute('aria-expanded', String(!close));
-  }
-  show(closed);
-  return h('section', {}, h(level, {}, toggle), list);
 }
 
 function showChapter(bookId, chId) {

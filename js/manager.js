@@ -10,6 +10,8 @@ import { newCode, newEditorId, linkFor, cleanName } from './lib/links.js';
 import { safeStorage } from './lib/safe-storage.js';
 import { NEW_BOOK, nextChoice, chosenTitle } from './lib/book-choice.js';
 import { groupBooks, nextPlace } from './lib/series.js';
+import { foldMemory } from './lib/folds.js';
+import { folding } from './ui/folding.js';
 import { buildThreads } from './lib/threads.js';
 import { excerpt } from './lib/excerpt.js';
 import { h } from './ui/dom.js';
@@ -39,6 +41,10 @@ const main = document.getElementById('main');
 const who = document.getElementById('who');
 const storage = safeStorage();
 const busy = pageBusy();
+// What is folded away here is remembered apart from the reviewers' page.
+const closedBooks = foldMemory(storage, 'editor.manager.closedBooks');
+const closedSeries = foldMemory(storage, 'editor.manager.closedSeries');
+const counted = (n, one, many) => ` · ${n} ${n === 1 ? one : many}`;
 let store, auth, authFns;
 
 const button = (label, action, fill = false) => h('button', { type: 'button', class: fill ? 'button fill' : 'button', onclick: action }, label);
@@ -418,7 +424,7 @@ async function showManager(user) {
           report(`Saved the series of ${book.title}.`);
         }), true),
         button('Cancel', () => { placing.hidden = true; shelf.draw(book.seriesId ?? ''); shelf.fill(); }));
-      sections.set(book.id, h('div', {}, h(series.length ? 'h4' : 'h3', {}, book.title),
+      const inside = h('div', {},
         h('p', { class: 'actions' },
           button('Rename book', () => { renaming.hidden = false; newTitle.select(); }),
           series.length ? button('Series…', () => { placing.hidden = false; shelf.select.focus(); }) : null),
@@ -434,12 +440,24 @@ async function showManager(user) {
           report(files.length === 1
             ? `Downloaded ${files[0].name}. Look in your Downloads folder.`
             : `Downloaded ${files.length} chapters in one .zip file. Look in your Downloads folder.`);
-        }))) : null));
+        }))) : null);
+      sections.set(book.id, folding(inside, {
+        level: series.length ? 'h4' : 'h3', name: [book.title], count: counted(chapters.length, 'chapter', 'chapters'),
+        closed: closedBooks.load().has(book.id), remember: closed => closedBooks.set(book.id, closed),
+      }));
     }));
-    const shown = groups.flatMap(g => [
-      series.length ? h('h3', {}, g.series?.title ?? 'Other books') : '',
-      ...(g.books.length ? g.books.map(b => sections.get(b.id)) : [h('p', { class: 'quiet' }, 'No books yet.')]),
-    ]);
+    const shown = groups.flatMap(g => {
+      const inside = g.books.length ? g.books.map(b => sections.get(b.id)) : [h('p', { class: 'quiet' }, 'No books yet.')];
+      if (!series.length) return inside;
+      const list = h('div', { class: 'series-books' }, inside);
+      if (!g.series) return [h('section', {}, h('h3', { class: 'series-title' }, 'Other books'), list)];
+      const { id, title, author } = g.series;
+      return [folding(list, {
+        level: 'h3', className: 'series-title', name: [title, author ? h('span', { class: 'quiet' }, ` · ${author}`) : null],
+        count: counted(g.books.length, 'book', 'books'),
+        closed: closedSeries.load().has(id), remember: closed => closedSeries.set(id, closed),
+      })];
+    });
     chapterBox.replaceChildren(
       h('h2', {}, 'Chapters'),
       h('p', { class: 'quiet' }, 'A clean copy is only a download without comments. Comments stay here until a chapter is taken back and put out again.'),
