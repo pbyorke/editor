@@ -74,6 +74,8 @@ textarea, input, select { font: inherit; font-size: 16px; border: 1px solid #bbb
   .show-comments, .close-side { display: inline-block; }
   aside { display: none; position: fixed; left: 0; right: 0; bottom: 0; top: auto; max-height: 65vh; background: #f8f6f1; border-top: 2px solid #ccc8be; padding: 8px 12px 20px; z-index: 2; }
   aside.shown { display: block; }
+  /* At the top, over the chapter bar: at the bottom, Safari's own bar can swallow the first tap. */
+  .spotbar { top: 8px; bottom: auto; z-index: 3; }
 }
 /* On a narrow phone, “Spot chosen” sits above the buttons so all of them fit. */
 @media (max-width: 420px) {
