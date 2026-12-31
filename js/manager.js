@@ -504,7 +504,7 @@ async function showManager(user) {
       h('div', {}, button('Download everything', act(async () => {
         const files = await everything(deps());
         if (!files.length) return report('There is nothing to download yet.');
-        download(files, 'everything', { zip: true });
+        download(files, 'ReviewDesk', { zip: true });
         report(`Downloaded everything: ${files.length} file${files.length === 1 ? '' : 's'} in one .zip file. Look in your Downloads folder.`);
       })))),
   );
