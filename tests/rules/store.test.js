@@ -235,3 +235,40 @@ test('a series is made and a book placed in it; a new round and a rename keep it
   await renameBook(deps(), { bookId: 'my-book', title: 'New Name' });
   assert.deepEqual(await ann.listBooks(), [{ id: 'my-book', title: 'New Name', seriesId: id, place: 2 }]);
 });
+
+const again = text => putOut(deps(), { bookTitle: 'My Book', fileName: '01-new.md', source: text, closesAt: tomorrow() });
+const close = () => manager.setClosing('my-book', 'ch-01', new Date(), false);
+
+test('the text of every replaced round is kept', async () => {
+  await publish(); await close();
+  await again('# One\n\nSecond.\n'); await close();
+  await again('# One\n\nThird.\n');
+  assert.deepEqual(await manager.getTexts('my-book', 'ch-01'), {
+    source: '# One\n\nThird.\n',
+    rounds: [{ round: 1, fileName: '01-one.md', text: source }, { round: 2, fileName: '01-new.md', text: '# One\n\nSecond.\n' }],
+  });
+});
+test('two managers putting out one chapter at once: one is refused and no text is lost', async () => {
+  await publish(); await close();
+  // Both have seen round 1 closed before either goes on.
+  const chapter = await manager.getChapter('my-book', 'ch-01');
+  const store = { ...manager, getChapter: async () => chapter };
+  const put = text => putOut({ ...deps(), store }, { bookTitle: 'My Book', fileName: '01-new.md', source: text, closesAt: tomorrow() });
+  const results = await Promise.allSettled([put('# One\n\nA.\n'), put('# One\n\nB.\n')]);
+  assert.deepEqual(results.map(r => r.status).sort(), ['fulfilled', 'rejected']);
+  assert.match(results.find(r => r.status === 'rejected').reason.message, /just been put out/);
+  const { source: now, rounds } = await manager.getTexts('my-book', 'ch-01');
+  assert.equal(now, results[0].status === 'fulfilled' ? '# One\n\nA.\n' : '# One\n\nB.\n');
+  assert.deepEqual(rounds.map(r => [r.round, r.text]), [[1, source]]);
+});
+test('a reviewer cannot read the kept rounds', async () => {
+  await publish(); await close(); await again('# One\n\nSecond.\n');
+  await ann.join('ann', code);
+  await assert.rejects(ann.getTexts('my-book', 'ch-01'), { code: 'permission-denied' });
+});
+test('removing a chapter erases its kept rounds too', async () => {
+  await publish(); await close(); await again('# One\n\nSecond.\n');
+  await withdrawChapter(deps(), where);
+  await removeChapter(deps(), where);
+  assert.deepEqual(await manager.getTexts('my-book', 'ch-01'), { source: null, rounds: [] });
+});

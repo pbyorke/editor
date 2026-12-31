@@ -5,6 +5,9 @@ export function createStore(db, fs) {
   const all = (...path) => fs.collection(db, ...path);
   const chapterAt = (b, c) => at('books', b, 'chapters', c);
   const drawingAt = (bookId, chId) => at('books', bookId, 'chapters', chId, 'art', 'heading');
+  // Texts only a manager may read: 'source' for the round that is out, 'round-1' and so on for the ones it replaced.
+  const textsOf = (b, c) => all('books', b, 'chapters', c, 'private');
+  const textAt = (b, c, id) => at('books', b, 'chapters', c, 'private', id);
   const commentsOf = (b, c) => all('books', b, 'chapters', c, 'comments');
   const commentAt = (b, c, id) => at('books', b, 'chapters', c, 'comments', id);
   const roundQuery = (b, c, round) => fs.query(commentsOf(b, c), fs.where('round', '==', round));
@@ -99,9 +102,20 @@ export function createStore(db, fs) {
       return snap.exists() ? toChapter(snap) : null;
     },
     async getSource(bookId, chId) {
-      const snap = await fs.getDocFromServer(at('books', bookId, 'chapters', chId, 'private', 'source'));
+      const snap = await fs.getDocFromServer(textAt(bookId, chId, 'source'));
       if (!snap.exists()) throw new Error('The text of this chapter is missing.');
       return snap.data().text;
+    },
+    /** The text that is out, and those of the replaced rounds, lowest first. */
+    async getTexts(bookId, chId) {
+      const { docs } = await fs.getDocsFromServer(textsOf(bookId, chId));
+      return {
+        source: docs.find(d => d.id === 'source')?.data().text ?? null,
+        rounds: docs.filter(d => d.id !== 'source')
+          .map(d => d.data())
+          .map(({ round, fileName, text }) => ({ round, fileName, text }))
+          .sort((a, b) => a.round - b.round),
+      };
     },
     async getComments(bookId, chId, round) {
       return (await fs.getDocsFromServer(roundQuery(bookId, chId, round))).docs.map(toComment);
@@ -118,14 +132,21 @@ export function createStore(db, fs) {
     putSeries: (id, { title, author, order }) => fs.setDoc(at('series', id), { title, author, order }),
     removeSeries: id => fs.deleteDoc(at('series', id)),
     setBookSeries: (bookId, { seriesId, place }) => fs.updateDoc(at('books', bookId), { seriesId, place }),
-    /** shelf: the series and place of a new book; without it the book keeps what it has. */
-    async putChapter(bookId, bookTitle, chId, { id, ...chapter }, source, shelf = null) {
-      const batch = fs.writeBatch(db);
-      batch.set(at('books', bookId), { title: bookTitle, ...shelf }, { merge: true });
-      batch.set(chapterAt(bookId, chId), chapter);
-      batch.set(at('books', bookId, 'chapters', chId, 'private', 'source'), { text: source });
-      await batch.commit();
-    },
+    /** Keeps the text it replaces, all in one step: no text is lost if two managers
+        put the same chapter out at once.
+        shelf: the series and place of a new book; without it the book keeps what it has. */
+    putChapter: (bookId, bookTitle, chId, { id, ...chapter }, source, shelf = null) => fs.runTransaction(db, async step => {
+      const old = await step.get(chapterAt(bookId, chId));
+      const oldText = await step.get(textAt(bookId, chId, 'source'));
+      const { round = 0, fileName } = old.data() ?? {};
+      if (round !== chapter.round - 1) throw new Error('This chapter has just been put out by someone else. Reload the page.');
+      if (oldText.exists()) {
+        step.set(textAt(bookId, chId, `round-${round}`), { round, fileName, text: oldText.data().text, replaced: fs.serverTimestamp() });
+      }
+      step.set(at('books', bookId), { title: bookTitle, ...shelf }, { merge: true });
+      step.set(chapterAt(bookId, chId), chapter);
+      step.set(textAt(bookId, chId, 'source'), { text: source });
+    }),
     // A time that is not in the future means "now", by the server's clock, so a
     // computer running fast or slow cannot let a late comment in.
     setClosing: (bookId, chId, closesAt, reopen) => fs.updateDoc(chapterAt(bookId, chId), {
@@ -134,7 +155,7 @@ export function createStore(db, fs) {
     }),
     markTakenBack: (bookId, chId) => fs.updateDoc(chapterAt(bookId, chId), { takenBack: true }),
     withdraw: (bookId, chId) => fs.updateDoc(chapterAt(bookId, chId), { withdrawn: true }),
-    /** Erases a withdrawn chapter: comments of every round first, the chapter last,
+    /** Erases a withdrawn chapter and every round of it: comments first, the chapter last,
         so an interrupted removal can simply be run again. */
     async removeChapter(bookId, chId) {
       const found = (await fs.getDocsFromServer(commentsOf(bookId, chId))).docs;
@@ -143,8 +164,9 @@ export function createStore(db, fs) {
         found.slice(from, from + 400).forEach(comment => batch.delete(comment.ref));
         await batch.commit();
       }
+      const texts = (await fs.getDocsFromServer(textsOf(bookId, chId))).docs;
       const last = fs.writeBatch(db);
-      last.delete(at('books', bookId, 'chapters', chId, 'private', 'source'));
+      texts.forEach(text => last.delete(text.ref));
       last.delete(drawingAt(bookId, chId));
       last.delete(chapterAt(bookId, chId));
       await last.commit();
