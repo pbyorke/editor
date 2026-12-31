@@ -2,7 +2,7 @@
 
 const blank = s => s.replace(/[^\r\n]/g, ' ');
 
-const FRONT_MATTER = /^---\r?\n(?:[\s\S]*?\r?\n)?---(?=\r?\n|$)/;
+export const FRONT_MATTER = /^---\r?\n(?:[\s\S]*?\r?\n)?---(?=\r?\n|$)/;
 
 /** The [from, to) ranges of %% hidden notes %%. An unclosed note runs to the end. */
 export function noteRanges(source) {
