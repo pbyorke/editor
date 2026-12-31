@@ -154,3 +154,5 @@ input.date { width: auto; }
 .change { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .change .stored { font-family: Georgia, "Times New Roman", serif; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 760px) { .change { grid-template-columns: 1fr; } }
+.sending, .copying { margin-bottom: 10px; }
+.waiting { max-width: 720px; }

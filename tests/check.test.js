@@ -13,7 +13,7 @@ const build = (over = {}) => checkText({ bookTitle: 'My Book', chapter: { title:
 test('the text holds the changes, the comments and the corrected chapter', () => {
   const text = build();
   assert.match(text, /^You are checking corrections/);
-  assert.match(text, /Book: My Book\nChapter: One\n/);
+  assert.match(text, /Book: My Book\nTitle: One\n/);
   assert.match(text, /=== CHANGES \(1\) ===\nChange 1\nOld: Some words here\.\nNew: Better words here\./);
   assert.match(text, /Comment 1, on change 1, after "Some words"\nReviewer 1: Weak\?\n  Reply from Reviewer 2: .*\nMarked done: yes/);
   assert.ok(text.endsWith('# One\n\nBetter words here.\n\nMore words.\n'));

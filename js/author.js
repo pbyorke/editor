@@ -2,7 +2,8 @@
 import { startFirebase, isLocal } from './firebase.js';
 import { createStore } from './store.js';
 import { changeDate } from './lib/flows.js';
-import { loadCorrections, saveParagraph, setDone, listChanges, putOutCorrections } from './lib/correct.js';
+import { loadCorrections, saveParagraph, setDone, setSent, listChanges, putOutCorrections } from './lib/correct.js';
+import { checkText } from './lib/check.js';
 import { formatClosing, formatStamp, closingInstant, isOpen } from './lib/dates.js';
 import { groupBooks } from './lib/series.js';
 import { safeStorage } from './lib/safe-storage.js';
@@ -104,6 +105,7 @@ const chapterSearch = ({ bookId, chId }) => `?book=${encodeURIComponent(bookId)}
 async function showList(mine) {
   const [books, series] = await Promise.all([store.listBooks(), store.listSeries()]);
   const sections = new Map();
+  const waiting = []; // chapters sent for checking
   await Promise.all(books.map(async book => {
     const chapters = await store.listChapters(book.id);
     const rows = await Promise.all(chapters.map(async chapter => {
@@ -113,12 +115,21 @@ async function showList(mine) {
       ]);
       const open = isOpen(chapter.closesAt, new Date());
       const pending = Object.keys(draft.edits).length;
+      const sent = !open && draft.sent;
+      if (sent) {
+        waiting.push({ order: `${book.title} ${String(chapter.number).padStart(4, '0')}`, row: h('li', {},
+          h('span', { class: 'name' }, `${book.title}: ${chapter.title}`),
+          h('span', { class: 'quiet' }, counted(pending, 'change', 'changes')),
+          button('See changes', () => go(`${chapterSearch(where)}&view=changes`), true),
+        ) });
+      }
       return h('li', {},
         h('span', { class: 'name' }, chapter.title),
         h('span', { class: open ? 'open' : 'quiet' }, [
           `${open ? 'Open until' : 'Closed'} ${formatClosing(chapter.closesAt)}`,
           counted(count, 'comment', 'comments'),
           pending ? `${pending} not put out` : null,
+          sent ? 'waiting to be checked' : null,
         ].filter(Boolean).join(' · ')),
         open
           ? button('Close now', async event => {
@@ -156,8 +167,10 @@ async function showList(mine) {
     });
   });
   if (mine !== turn) return;
+  waiting.sort((a, b) => a.order.localeCompare(b.order));
   main.replaceChildren(
     h('p', {}, h('a', { href: isLocal() ? 'manager.html' : '/editor/manager.html' }, 'Manager page')),
+    ...(waiting.length ? [h('h2', {}, 'Waiting to be checked'), h('ul', { class: 'rows waiting' }, waiting.map(w => w.row))] : []),
     ...(shown.length ? shown : [h('p', { class: 'quiet' }, 'Nothing has been put out yet.')]),
   );
 }
@@ -171,7 +184,12 @@ async function showChapter(mine, where, changes) {
     return main.replaceChildren(h('div', { class: 'notice' }, h('p', {}, `${chapter.title} is open. Close it first.`), back));
   }
   const at = { ...where, round: chapter.round };
-  if (changes) return showChanges(data, at);
+  if (changes) {
+    // Fetched now, so that the text to copy is ready before the button is pressed.
+    const bookTitle = (await store.listBooks()).find(b => b.id === where.bookId)?.title ?? '';
+    if (mine !== turn) return;
+    return showChanges(data, at, bookTitle);
+  }
   const list = h('div', { class: 'correcting' });
   const look = [0, 1].map(() => button('', () => go(`${chapterSearch(where)}&view=changes`), true));
   const count = edits => look.forEach(b => { b.textContent = `What changed (${Object.keys(edits).length})`; });
@@ -185,14 +203,52 @@ async function showChapter(mine, where, changes) {
     onDone: (commentId, done) => setDone(deps(), { ...at, commentId, done }),
   });
   unsaved = view.unsaved;
-  main.replaceChildren(h('div', { class: 'chapter-head correcting' }, back, look[0]), h('h2', {}, chapter.title), list,
+  const sending = sendControls(at, data, () => (view.unsaved() ? 'Save or cancel the open paragraph first.' : null));
+  main.replaceChildren(h('div', { class: 'chapter-head correcting' }, back, look[0]), h('h2', {}, chapter.title), sending, list,
     h('div', { class: 'chapter-foot correcting' }, look[1]));
 }
 
+/**
+ * Send for checking, or what says it has been sent. data.draft is kept up to date.
+ * blocked, if it gives a reason, stops the sending; after is told the draft before and after.
+ */
+function sendControls(at, data, blocked = () => null, after = () => {}) {
+  const box = h('div', { class: 'sending correcting' });
+  const problem = h('p', { class: 'warning', role: 'status' });
+  const send = sent => async event => {
+    const pressed = event.currentTarget;
+    problem.textContent = sent ? blocked() ?? '' : '';
+    if (problem.textContent) return;
+    pressed.disabled = true;
+    try {
+      const before = data.draft;
+      data.draft = await setSent(deps(), { ...at, sent });
+      draw();
+      after(before, data.draft);
+    } catch (error) {
+      console.error(error);
+      problem.textContent = failure(error);
+      pressed.disabled = false;
+    }
+  };
+  function draw() {
+    box.replaceChildren(h('div', { class: 'actions' }, ...(data.draft.sent
+      ? [h('span', { class: 'badge' }, 'Waiting to be checked'), button('Take off the list', send(false))]
+      : [button('Send for checking', send(true))])), problem);
+  }
+  draw();
+  return box;
+}
+
 /** What changed, and below it the means to put the chapter out again. */
-function showChanges({ chapter, source, draft }, at) {
+function showChanges(data, at, bookTitle) {
+  const { chapter, source, draft, comments } = data;
   const list = h('div', { class: 'correcting' });
   renderChanges(list, listChanges(source, draft.edits));
+  // Someone else saved something since this page was drawn: draw it again, so what is put out has been seen.
+  const sending = sendControls(at, data, undefined, (before, next) => {
+    if (next.version !== before.version + 1) route().catch(fail);
+  });
   const inAWeek = formatStamp(new Date(Date.now() + 7 * 86400000)).slice(0, 10);
   const closes = h('input', { type: 'date', class: 'date', value: inAWeek, 'aria-label': 'Close on' });
   const problem = h('p', { class: 'warning', role: 'status' });
@@ -202,7 +258,7 @@ function showChanges({ chapter, source, draft }, at) {
       const closesAt = closingInstant(closes.value);
       if (!confirm('Put this chapter out again? Reviewers will see the new text without the old comments.')) return;
       put.disabled = true;
-      const { round } = await putOutCorrections(deps(), { ...at, version: draft.version, closesAt });
+      const { round } = await putOutCorrections(deps(), { ...at, version: data.draft.version, closesAt });
       popup(`${chapter.title} is out again (round ${round}).`);
     } catch (error) {
       console.error(error);
@@ -217,7 +273,24 @@ function showChanges({ chapter, source, draft }, at) {
   }, true);
   main.replaceChildren(
     h('div', { class: 'chapter-head correcting' }, button('‹ Back to correcting', () => go(chapterSearch(at)))),
-    h('h2', {}, `What changed in ${chapter.title}`), list,
+    h('h2', {}, `What changed in ${chapter.title}`), sending, list,
+    copyControls(checkText({ bookTitle, chapter, source, draft, comments })),
     h('div', { class: 'panel stack correcting' }, h('label', {}, 'Close on', closes), h('div', {}, put), problem),
   );
+}
+
+/** Copy for Ilo. Should the browser refuse, the text is shown to be copied by hand. */
+function copyControls(text) {
+  const box = h('div', { class: 'panel stack correcting copying' });
+  const copy = button('Copy for Ilo', () => {
+    // Called directly from the tap: an iPhone refuses the copy otherwise.
+    navigator.clipboard.writeText(text).then(() => popup('Copied. Paste it to Ilo.'), error => {
+      console.error(error);
+      const field = h('textarea', { value: text, readOnly: true, rows: 10, 'aria-label': 'Text for Ilo' });
+      box.replaceChildren(h('p', { class: 'warning' }, 'Could not copy. Select all of this and copy it.'), field);
+      field.select();
+    });
+  });
+  box.append(h('div', {}, copy));
+  return box;
 }

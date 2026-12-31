@@ -47,7 +47,7 @@ export function checkText({ bookTitle, chapter, source, draft, comments }) {
 
   return [
     INSTRUCTIONS,
-    `Book: ${bookTitle}\nChapter: ${chapter.title}`,
+    `Book: ${bookTitle}\nTitle: ${chapter.title}`,
     `=== CHANGES (${changes.length}) ===\n${changed.join('\n\n') || 'Nothing has been changed.'}`,
     `=== COMMENTS (${threads.length}) ===\n${said.join('\n\n') || 'None.'}`,
     `=== THE WHOLE CHAPTER, AS CORRECTED ===\n${whole}`,
