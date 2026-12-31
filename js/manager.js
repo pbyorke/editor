@@ -87,7 +87,7 @@ async function showManager(user) {
   if (!(await store.isManager())) {
     return notice(
       h('h2', {}, 'Not allowed'),
-      h('p', {}, 'This account is not the manager. Your user ID is:'),
+      h('p', {}, 'This account is not a manager. To be added, send this user ID to the person who runs the desk:'),
       h('input', { readOnly: true, value: user.uid, onfocus: event => event.target.select() }),
     );
   }

@@ -206,3 +206,24 @@ test('series: read by reviewers, changed only by the manager', async () => {
   await assertSucceeds(change(manager(), 'series/s', { title: 'N' }));
   await assertSucceeds(deleteDoc(doc(manager(), 'series/s')));
 });
+
+const setManagers = data => env.withSecurityRulesDisabled(c => write(c.firestore(), 'config/manager', data));
+
+test('a second manager has the same rights as the first', async () => {
+  await setManagers({ uid: 'mgr', uids: ['mgr2'] });
+  for (const uid of ['mgr', 'mgr2']) {
+    await assertSucceeds(getDocs(collection(as(uid), 'invites')));
+    await assertSucceeds(write(as(uid), `${closed}/private/source`, { text: 'x' }));
+    await assertSucceeds(change(as(uid), open, { closesAt: new Date() }));
+  }
+  await assertFails(getDocs(collection(stranger(), 'invites')));
+});
+test('a mistyped list of managers does not lock the first one out', async () => {
+  await setManagers({ uid: 'mgr', uids: 'mgr2' });
+  await assertSucceeds(getDocs(collection(manager(), 'invites')));
+  await assertFails(getDocs(collection(as('mgr2'), 'invites')));
+});
+test('no manager can change the list of managers from the app', async () => {
+  await setManagers({ uid: 'mgr', uids: ['mgr2'] });
+  for (const uid of ['mgr', 'mgr2']) await assertFails(write(as(uid), 'config/manager', { uid, uids: [] }));
+});
