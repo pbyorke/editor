@@ -22,7 +22,7 @@ test('edits replace, delete and add paragraphs, and nothing else moves', () => {
   assert.equal(applyEdits(src, { 3: '' }), '---\ntitle: T\n---\n\n# One\n\nFirst.\n\n%% a\n\nnote %%\n');
 });
 test('an edit is tidied to fit the book', () => {
-  assert.equal(cleanEdit('a "b"', '\n\n“c” ’d\nnext  \n\n', '\r\n').text, '"c" \'d\r\nnext');
+  assert.equal(cleanEdit('a "b" it\'s', '\n\n“c” ’d\nnext  \n\n', '\r\n').text, '"c" \'d\r\nnext');
   assert.equal(cleanEdit('a “b”', '“c”', '\n').text, '“c”');
   assert.equal(cleanEdit('a', '   \n ', '\n').text, '');
 });
@@ -30,4 +30,17 @@ test('an edit cannot open or close a hidden note, or add comment marks', () => {
   assert.equal(cleanEdit('a %% n %%', 'a %% n', '\n').reason, 'note');
   assert.equal(cleanEdit('a', 'a %%', '\n').reason, 'note');
   assert.equal(cleanEdit('a', 'a ⟦1⟧', '\n').reason, 'reserved');
+});
+test('quotes follow the whole chapter, not only the paragraph', () => {
+  const curly = 'He sat.\n\n“Go,” she said. It’s late.\n';
+  assert.equal(cleanEdit('He sat.', 'He sat. “Well?” Don’t.', '\n', curly).text, 'He sat. “Well?” Don’t.');
+  assert.equal(cleanEdit('He sat.', 'He sat. “Well?”', '\n', 'He sat.\n\n"Go."\n').text, 'He sat. "Well?"');
+  assert.equal(cleanEdit('He sat.', 'He sat. “Well?”', '\n', 'He sat.\n').text, 'He sat. “Well?”');
+});
+test('an edit cannot show what a hidden note says, even with the marks in pairs', () => {
+  const held = 'He left. %% Ann dies %% Rain.';
+  assert.equal(cleanEdit(held, `%% ${held} %%`, '\n').reason, 'shown');
+  assert.equal(cleanEdit('%% secret %%', 'secret', '\n').reason, 'shown');
+  assert.equal(cleanEdit(held, 'He went. %% Ann dies %% Rain.', '\n').ok, true);
+  assert.equal(cleanEdit(held, 'He left. Rain.', '\n').ok, true);
 });

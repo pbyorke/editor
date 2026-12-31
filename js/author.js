@@ -22,6 +22,7 @@ const closedSeries = foldMemory(storage, 'editor.author.closedSeries');
 let store, auth, authFns;
 let unsaved = () => false; // whether the page now shown holds text not yet saved
 let shownSearch = location.search;
+let turn = 0; // counts pages drawn, so one that loads late does not replace a newer one
 
 const button = (label, action, fill = false) => h('button', { type: 'button', class: fill ? 'button fill' : 'button', onclick: action }, label);
 const notice = (...content) => main.replaceChildren(h('div', { class: 'notice' }, ...content));
@@ -52,7 +53,8 @@ async function start() {
   busy.track(auth.authStateReady());
   authFns.onAuthStateChanged(auth, user => {
     unsaved = () => false;
-    who.replaceChildren(user ? button('Sign out', () => authFns.signOut(auth)) : '');
+    turn++;
+    who.replaceChildren(user ? button('Sign out', () => mayLeave() && authFns.signOut(auth)) : '');
     (user ? enter(user) : showSignIn()).catch(fail);
   });
 }
@@ -91,14 +93,15 @@ async function route() {
   shownSearch = location.search;
   const params = new URLSearchParams(location.search);
   const [bookId, chId] = [params.get('book'), params.get('chapter')];
+  const mine = ++turn;
   notice(h('p', {}, 'Loading…'));
-  if (bookId && chId) return showChapter({ bookId, chId }, params.get('view') === 'changes');
-  return showList();
+  if (bookId && chId) return showChapter(mine, { bookId, chId }, params.get('view') === 'changes');
+  return showList(mine);
 }
 
 const chapterSearch = ({ bookId, chId }) => `?book=${encodeURIComponent(bookId)}&chapter=${chId}`;
 
-async function showList() {
+async function showList(mine) {
   const [books, series] = await Promise.all([store.listBooks(), store.listSeries()]);
   const sections = new Map();
   await Promise.all(books.map(async book => {
@@ -123,7 +126,8 @@ async function showList() {
             pressed.disabled = true;
             try {
               await changeDate(deps(), { ...where, closesAt: new Date() });
-              await showList();
+              // Not if another page has been opened meanwhile.
+              if (mine === turn) await route();
             } catch (error) {
               console.error(error);
               popup(error.message, { bad: true });
@@ -151,14 +155,16 @@ async function showList() {
       closed: closedSeries.load().has(id), remember: closed => closedSeries.set(id, closed),
     });
   });
+  if (mine !== turn) return;
   main.replaceChildren(
     h('p', {}, h('a', { href: isLocal() ? 'manager.html' : '/editor/manager.html' }, 'Manager page')),
     ...(shown.length ? shown : [h('p', { class: 'quiet' }, 'Nothing has been put out yet.')]),
   );
 }
 
-async function showChapter(where, changes) {
+async function showChapter(mine, where, changes) {
   const data = await loadCorrections(deps(), where);
+  if (mine !== turn) return;
   const { chapter } = data;
   const back = button('‹ Chapters', () => go(''));
   if (isOpen(chapter.closesAt, new Date())) {
@@ -198,14 +204,16 @@ function showChanges({ chapter, source, draft }, at) {
       put.disabled = true;
       const { round } = await putOutCorrections(deps(), { ...at, version: draft.version, closesAt });
       popup(`${chapter.title} is out again (round ${round}).`);
-      history.pushState(null, '', location.pathname);
-      scrollTo(0, 0);
-      await route();
     } catch (error) {
       console.error(error);
       problem.textContent = failure(error);
       put.disabled = false;
+      return;
     }
+    // The chapter is out whatever happens next, so a list that will not load is its own failure.
+    history.pushState(null, '', location.pathname);
+    scrollTo(0, 0);
+    route().catch(fail);
   }, true);
   main.replaceChildren(
     h('div', { class: 'chapter-head correcting' }, button('‹ Back to correcting', () => go(chapterSearch(at)))),

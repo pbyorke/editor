@@ -1,5 +1,5 @@
 // A chapter as paragraphs, for correcting it. Joining them unchanged gives the source back exactly.
-import { FRONT_MATTER, noteRanges } from './text.js';
+import { FRONT_MATTER, noteRanges, maskHidden } from './text.js';
 import { hasReservedMarks, stripComments } from './comment-file.js';
 
 /**
@@ -32,14 +32,23 @@ export function splitParagraphs(source) {
 
 const count = (text, mark) => text.split(mark).length - 1;
 
-/** What was typed, made to fit the book, or why it cannot be saved. */
-export function cleanEdit(original, typed, eol) {
+/** Whether something a note in before hid can be read in after. */
+function shows(before, after) {
+  const visible = [maskHidden(before), maskHidden(after)];
+  return noteRanges(before)
+    .map(([from, to]) => before.slice(from, to).replaceAll('%%', '').trim())
+    .some(note => note !== '' && count(visible[1], note) > count(visible[0], note));
+}
+
+/** What was typed, made to fit the book, or why it cannot be saved. chapter is the whole text. */
+export function cleanEdit(original, typed, eol, chapter = original) {
   let text = typed.replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').trimEnd();
-  // A phone turns straight quotes into curly ones; keep to what the paragraph uses.
-  if (!/[“”]/.test(original)) text = text.replace(/[“”]/g, '"');
-  if (!/[‘’]/.test(original)) text = text.replace(/[‘’]/g, "'");
+  // A phone turns straight quotes into curly ones; keep to what a straight-quoted chapter uses.
+  if (chapter.includes('"') && !/[“”]/.test(chapter)) text = text.replace(/[“”]/g, '"');
+  if (chapter.includes("'") && !/[‘’]/.test(chapter)) text = text.replace(/[‘’]/g, "'");
   if (hasReservedMarks(text) || stripComments(text) !== text) return { ok: false, reason: 'reserved' };
   if (count(text, '%%') % 2 !== count(original, '%%') % 2) return { ok: false, reason: 'note' };
+  if (shows(original, text)) return { ok: false, reason: 'shown' };
   return { ok: true, text: text.replaceAll('\n', eol) };
 }
 
@@ -49,3 +58,8 @@ export function applyEdits(source, edits) {
   const kept = parts.map((p, i) => ({ text: edits[i] ?? p.text, gap: p.gap })).filter(p => p.text !== '');
   return head + kept.map((p, i) => p.text + (i === kept.length - 1 ? parts.at(-1).gap : p.gap)).join('');
 }
+
+const frontOf = text => FRONT_MATTER.exec(text)?.[0] ?? '';
+
+/** Lines of --- at the top would be read as front matter, and everything between them hidden. */
+export const changesFront = (source, edits) => frontOf(applyEdits(source, edits)) !== frontOf(source);

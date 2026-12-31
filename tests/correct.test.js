@@ -113,3 +113,11 @@ test('a past date, or corrections not the ones seen, are refused', async () => {
   await assert.rejects(w.put(0), /changed since you looked/);
   assert.equal(w.puts.length, 0);
 });
+test('an edit cannot turn the top of a chapter into front matter', async () => {
+  const w = world('# One\n\n---\n\nFirst.\n\n---\n\nSecond.\n');
+  await assert.rejects(w.save(0, ''), /hide the top of the chapter/);
+  assert.equal(w.draft, null);
+  w.draft = { round: 1, version: 1, edits: { 0: '' }, done: [] };
+  await assert.rejects(w.put(1), /hide the top of the chapter/);
+  assert.equal(w.puts.length, 0);
+});

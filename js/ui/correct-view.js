@@ -101,7 +101,8 @@ export function renderCorrections(el, data, { onSave, onDone }) {
       const problem = h('p', { class: 'warning', role: 'status' });
       const close = () => { boxes.delete(index); draw(); };
       const save = button('Save', async () => {
-        save.disabled = cancel.disabled = true;
+        // Nothing typed during the save would be kept, so the box is held still.
+        save.disabled = cancel.disabled = field.readOnly = true;
         problem.textContent = '';
         try {
           data.draft = await onSave(index, field.value);
@@ -109,7 +110,7 @@ export function renderCorrections(el, data, { onSave, onDone }) {
         } catch (error) {
           console.error(error);
           problem.textContent = failure(error);
-          save.disabled = cancel.disabled = false;
+          save.disabled = cancel.disabled = field.readOnly = false;
         }
       }, true);
       const cancel = button('Cancel', () => {

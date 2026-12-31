@@ -1,5 +1,5 @@
 // Correcting a closed chapter in the app. Corrections wait in a draft until the chapter is put out.
-import { splitParagraphs, cleanEdit, applyEdits } from './paragraphs.js';
+import { splitParagraphs, cleanEdit, applyEdits, changesFront } from './paragraphs.js';
 import { readChapterFile } from './chapter-file.js';
 import { maskHidden } from './text.js';
 import { isOpen } from './dates.js';
@@ -7,6 +7,8 @@ import { isOpen } from './dates.js';
 const REFUSED = {
   note: 'That would open or close a hidden note (%%). Keep the %% marks in pairs.',
   reserved: 'The text cannot contain ⟦ or ⟧.',
+  shown: 'That would show a hidden note to reviewers.',
+  front: 'That would hide the top of the chapter: a line of --- cannot begin it.',
 };
 // A chapter closed this recently may still be open by the server's clock.
 const JUST_CLOSED = 10 * 60 * 1000;
@@ -43,14 +45,15 @@ export async function saveParagraph(deps, { bookId, chId, round, index, typed })
   const eol = source.includes('\r\n') ? '\r\n' : '\n';
   let text = null;
   if (typed !== null) {
-    const clean = cleanEdit(original, typed, eol);
+    const clean = cleanEdit(original, typed, eol, source);
     if (!clean.ok) throw new Error(REFUSED[clean.reason]);
-    if (clean.text !== cleanEdit(original, original, eol).text) text = clean.text;
+    if (clean.text !== cleanEdit(original, original, eol, source).text) text = clean.text;
   }
   return deps.store.changeDraft(bookId, chId, round, draft => {
     const edits = { ...draft.edits };
     if (text === null) delete edits[index];
     else edits[index] = text;
+    if (changesFront(source, edits)) throw new Error(REFUSED.front);
     return { ...draft, edits };
   });
 }
@@ -80,6 +83,7 @@ export async function putOutCorrections(deps, { bookId, chId, round, version, cl
   const source = await store.getSource(bookId, chId);
   const draft = await store.getDraft(bookId, chId, round);
   if (draft.version !== version) throw new Error('The corrections changed since you looked. Look at What changed again.');
+  if (changesFront(source, draft.edits)) throw new Error(REFUSED.front);
   const next = applyEdits(source, draft.edits);
   const { number, fileName } = chapter;
   const heading = readChapterFile(fileName, next).title;
