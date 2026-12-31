@@ -8,8 +8,15 @@ const BESIDE = 'The text of this round is in the file beside this one.\n';
 
 /** Every round of a chapter, newest first. The text is null where it was not kept. */
 export async function listRounds({ store }, { bookId, chId }) {
-  const [chapter, { source, rounds }] = await Promise.all([store.getChapter(bookId, chId), store.getTexts(bookId, chId)]);
-  if (!chapter) throw new Error('That chapter was not found.');
+  let chapter = await store.getChapter(bookId, chId), texts, before;
+  // Read again if the chapter was put out meanwhile, or a text could get the wrong round's number.
+  do {
+    before = chapter;
+    texts = await store.getTexts(bookId, chId);
+    chapter = await store.getChapter(bookId, chId);
+    if (!chapter) throw new Error('That chapter was not found.');
+  } while (chapter.round !== before?.round);
+  const { source, rounds } = texts;
   const kept = new Map(rounds.map(r => [r.round, r]));
   kept.set(chapter.round, { round: chapter.round, fileName: chapter.fileName, text: source });
   return Array.from({ length: chapter.round }, (_, i) => chapter.round - i)
@@ -29,7 +36,7 @@ export function roundFiles({ round, fileName, text }, comments) {
 
 /** The current text of every chapter that is out, under its own file name. */
 export async function cleanBook({ store }, { bookId }) {
-  const chapters = await store.listChapters(bookId);
+  const chapters = await store.listChapters(bookId, { fresh: true });
   return Promise.all(chapters.map(async c => ({ name: c.fileName, text: await store.getSource(bookId, c.id) })));
 }
 
@@ -38,8 +45,8 @@ const folderFor = ({ id, title }) => title.replace(/[/\\:*?"<>|]/g, '-').replace
 /** Every round of every chapter, withdrawn ones too. One failure fails it all: a partial copy could pass for a whole one. */
 export async function everything({ store }) {
   const files = [];
-  for (const book of await store.listBooks()) {
-    const chapters = await store.listChapters(book.id, { all: true });
+  for (const book of await store.listBooks({ fresh: true })) {
+    const chapters = await store.listChapters(book.id, { all: true, fresh: true });
     const found = await Promise.all(chapters.map(async ({ id }) => {
       const rounds = await listRounds({ store }, { bookId: book.id, chId: id });
       return Promise.all(rounds.map(async r => roundFiles(r, await store.getComments(book.id, id, r.round))));

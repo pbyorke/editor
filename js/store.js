@@ -11,6 +11,8 @@ export function createStore(db, fs) {
   const commentsOf = (b, c) => all('books', b, 'chapters', c, 'comments');
   const commentAt = (b, c, id) => at('books', b, 'chapters', c, 'comments', id);
   const roundQuery = (b, c, round) => fs.query(commentsOf(b, c), fs.where('round', '==', round));
+  // Without a connection getDocs answers from the cache, perhaps with nothing. fresh fails instead.
+  const reader = fresh => (fresh ? fs.getDocsFromServer : fs.getDocs);
   const denied = error => error?.code === 'permission-denied';
 
   const date = value => value?.toDate?.() ?? value;
@@ -36,17 +38,17 @@ export function createStore(db, fs) {
       }
       return { editorId, displayName };
     },
-    async listBooks() {
-      const snap = await fs.getDocs(all('books'));
+    async listBooks({ fresh = false } = {}) {
+      const snap = await reader(fresh)(all('books'));
       return snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => a.title.localeCompare(b.title));
     },
     async listSeries() {
       const snap = await fs.getDocs(all('series'));
       return snap.docs.map(d => ({ id: d.id, ...d.data() }));
     },
-    async listChapters(bookId, { all: everything = false } = {}) {
+    async listChapters(bookId, { all: everything = false, fresh = false } = {}) {
       const chapters = all('books', bookId, 'chapters');
-      const snap = await fs.getDocs(everything ? chapters : fs.query(chapters, fs.where('withdrawn', '==', false)));
+      const snap = await reader(fresh)(everything ? chapters : fs.query(chapters, fs.where('withdrawn', '==', false)));
       return snap.docs.map(toChapter).sort((a, b) => a.number - b.number);
     },
     watchChapter(bookId, chId, onChange, onError) {

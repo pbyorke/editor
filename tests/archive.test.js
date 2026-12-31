@@ -87,3 +87,16 @@ test('a book title cannot make a stray folder', async () => {
   assert.deepEqual(names(await everything({ store: shop([titled('A/B: C')]) })), ['A-B- C/01-one-round-1.md']);
   assert.deepEqual(names(await everything({ store: shop([titled('...')]) })), ['the-id/01-one-round-1.md']);
 });
+test('a chapter put out while its rounds are being read is read again', async () => {
+  const chapter = one();
+  const store = shop([{ id: 'b', title: 'My Book', chapters: [chapter] }]);
+  store.getChapter = async () => ({ ...chapter });
+  const read = store.getTexts;
+  let first = true;
+  store.getTexts = async (...where) => {
+    if (first) Object.assign(chapter, { round: 2, source: 'new', rounds: [{ round: 1, fileName: '01-one.md', text }] });
+    first = false;
+    return read(...where);
+  };
+  assert.deepEqual((await listRounds({ store }, { bookId: 'b', chId: 'ch-01' })).map(r => [r.round, r.text]), [[2, 'new'], [1, text]]);
+});

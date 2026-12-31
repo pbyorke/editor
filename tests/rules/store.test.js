@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createStore } from '../../js/store.js';
 import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook, addDrawing, removeDrawing, saveSeries, placeBook } from '../../js/lib/flows.js';
+import { everything, cleanBook } from '../../js/lib/archive.js';
 
 const require = createRequire(`${process.env.HOME}/code-tools/editor/package.json`);
 const { initializeTestEnvironment } = require('@firebase/rules-unit-testing');
@@ -270,4 +271,20 @@ test('removing a chapter erases its kept rounds too', async () => {
   await withdrawChapter(deps(), where);
   await removeChapter(deps(), where);
   assert.deepEqual(await manager.getTexts('my-book', 'ch-01'), { source: null, rounds: [] });
+});
+test('a connection lost part way fails the whole download, never a part of it', async () => {
+  await publish();
+  await putOut(deps(), { bookTitle: 'Other Book', fileName: '01-one.md', source, closesAt: tomorrow() });
+  const db = env.authenticatedContext('mgr').firestore();
+  const store = createStore(db, fs);
+  const cut = { ...store, async getComments(...a) { const got = await store.getComments(...a); await fs.disableNetwork(db); return got; } };
+  await assert.rejects(everything({ store: cut }), { code: 'unavailable' });
+});
+test('downloads without a connection fail; they never say there is nothing', async () => {
+  await publish();
+  const db = env.authenticatedContext('mgr').firestore();
+  await fs.disableNetwork(db);
+  const store = createStore(db, fs);
+  await assert.rejects(everything({ store }), { code: 'unavailable' });
+  await assert.rejects(cleanBook({ store }, { bookId: 'my-book' }), { code: 'unavailable' });
 });
