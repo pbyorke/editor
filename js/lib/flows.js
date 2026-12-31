@@ -18,7 +18,7 @@ async function mustFind(store, bookId, chId) {
   return chapter;
 }
 
-export async function putOut({ store, now }, { bookTitle, fileName, source, closesAt, number, title, confirmStrip, shelf = null }) {
+export async function putOut({ store, now }, { bookTitle, fileName, source, closesAt, number, title, confirmStrip, confirmCorrections, shelf = null }) {
   const found = readChapterFile(fileName, source);
   const chapterNumber = number ?? found.number;
   const chapterTitle = title?.trim() || found.title;
@@ -44,6 +44,10 @@ export async function putOut({ store, now }, { bookTitle, fileName, source, clos
   const count = existing ? await store.countAll(bookId, chId, existing.round) : 0;
   const plan = planPutOut(existing, count, now());
   if (!plan.ok) return refused(plan.reason);
+  if (existing && !confirmCorrections) {
+    const corrected = Object.keys((await store.getDraft(bookId, chId, existing.round)).edits).length;
+    if (corrected) return { status: 'confirm-corrections', count: corrected };
+  }
 
   await store.putChapter(bookId, book, chId, {
     number: chapterNumber, title: chapterTitle, fileName, text: maskHidden(clean),

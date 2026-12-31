@@ -19,6 +19,7 @@ function shop(books) {
     async getChapter(b, c) { return chapter(b, c); },
     async getSource(b, c) { return chapter(b, c).source; },
     async getTexts(b, c) { const { source, rounds = [] } = chapter(b, c); return { source, rounds }; },
+    async getDraft(b, c, round) { return { round, edits: chapter(b, c).edits ?? {} }; },
     async getComments(b, c, round) { return (chapter(b, c).comments ?? []).filter(x => x.round === round); },
   };
 }
@@ -65,7 +66,11 @@ test('comments that cannot be put into the text without changing it go in a file
 });
 test('a clean book is the text of each chapter that is out, in order', async () => {
   const store = shop([{ id: 'b', title: 'My Book', chapters: [one(), two(), { ...two(), id: 'ch-03', number: 3, fileName: '03-gone.md', withdrawn: true }] }]);
-  assert.deepEqual(await cleanBook({ store }, { bookId: 'b' }), [{ name: '01-one.md', text }, { name: '02-two.md', text: '# Two\n' }]);
+  assert.deepEqual(await cleanBook({ store }, { bookId: 'b' }), [{ name: '01-one.md', text, pending: 0 }, { name: '02-two.md', text: '# Two\n', pending: 0 }]);
+});
+test('a clean book says which chapters have corrections not put out', async () => {
+  const store = shop([{ id: 'b', title: 'My Book', chapters: [one({ edits: { 1: 'x', 0: 'y' } }), two()] }]);
+  assert.deepEqual((await cleanBook({ store }, { bookId: 'b' })).map(f => f.pending), [2, 0]);
 });
 const full = () => shop([
   { id: 'my-book', title: 'My Book', chapters: [one({ round: 2, comments: [say()], rounds: [{ round: 1, fileName: '01-one.md', text }] }), two({ withdrawn: true })] },

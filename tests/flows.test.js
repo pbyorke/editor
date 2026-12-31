@@ -6,7 +6,7 @@ import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBoo
 function world() {
   const chapters = new Map(), sources = new Map(), comments = [], writes = [];
   const key = (b, c) => `${b}/${c}`;
-  const books = new Map(), shelves = new Map(), series = new Map();
+  const books = new Map(), shelves = new Map(), series = new Map(), drafts = new Map();
   const store = {
     fail: false,
     async listBooks() { return [...books].map(([id, title]) => ({ id, title, ...shelves.get(id) })); },
@@ -20,6 +20,7 @@ function world() {
     async removeDrawing(b, c) { writes.push(['no drawing', key(b, c)]); },
     async getChapter(b, c) { return chapters.get(key(b, c)) ?? null; },
     async getSource(b, c) { return sources.get(key(b, c)); },
+    async getDraft(b, c, round) { return drafts.get(key(b, c))?.round === round ? drafts.get(key(b, c)) : { round, edits: {} }; },
     async getComments(b, c, round) { return comments.filter(x => x.key === key(b, c) && x.round === round); },
     async countAll(b, c, round) { return (await this.getComments(b, c, round)).length; },
     async putChapter(b, title, c, chapter, source, shelf) {
@@ -33,7 +34,7 @@ function world() {
   let time = new Date(2026, 11, 1);
   const deps = { store, now: () => time };
   const addComment = (round = 1) => comments.push({ key: 'my-book/ch-01', round, id: `c${comments.length}`, parent: null, position: 10, editorId: 'e', name: 'Ann', body: 'hm', created: time, deleted: false });
-  return { deps, store, books, chapters, sources, writes, addComment, later: d => { time = d; } };
+  return { deps, store, drafts, books, chapters, sources, writes, addComment, later: d => { time = d; } };
 }
 const closes = new Date(2026, 11, 11, 23, 59), after = new Date(2026, 11, 12);
 const source = '# One\n\n%% secret %%\nSome words here.\n';
@@ -261,4 +262,25 @@ test('a new book in a series needs a number, checked before anything is saved', 
   const w = world();
   assert.deepEqual(await putOut(w.deps, input({ shelf: { seriesId: 's1', place: 0 } })), { status: 'refused', reason: 'no-place' });
   assert.deepEqual(w.writes, []);
+});
+
+test('an upload over corrections made in the app asks first', async () => {
+  const w = world();
+  await putOut(w.deps, input());
+  w.later(after);
+  const again = input({ closesAt: new Date(2026, 11, 20) });
+  w.drafts.set('my-book/ch-01', { round: 1, edits: { 1: 'x', 2: '' } });
+  assert.deepEqual(await putOut(w.deps, again), { status: 'confirm-corrections', count: 2 });
+  assert.equal(w.chapters.get('my-book/ch-01').round, 1);
+  assert.deepEqual(await putOut(w.deps, { ...again, confirmCorrections: true }), { status: 'done', round: 2 });
+});
+test('an empty draft, or one from an earlier round, does not ask', async () => {
+  const w = world();
+  await putOut(w.deps, input());
+  w.later(after);
+  w.drafts.set('my-book/ch-01', { round: 1, edits: {} });
+  assert.deepEqual(await putOut(w.deps, input({ closesAt: new Date(2026, 11, 20) })), { status: 'done', round: 2 });
+  w.drafts.set('my-book/ch-01', { round: 1, edits: { 1: 'x' } });
+  w.later(new Date(2026, 11, 21));
+  assert.deepEqual(await putOut(w.deps, input({ closesAt: new Date(2026, 11, 30) })), { status: 'done', round: 3 });
 });

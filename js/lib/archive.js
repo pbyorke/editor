@@ -34,10 +34,16 @@ export function roundFiles({ round, fileName, text }, comments) {
   return stripComments(file.text) === text ? [file] : [plain, commented(BESIDE)];
 }
 
-/** The current text of every chapter that is out, under its own file name. */
+/** The current text of every chapter that is out, under its own file name. pending counts
+    corrections made in the app and not yet put out, which are not in the text. */
 export async function cleanBook({ store }, { bookId }) {
   const chapters = await store.listChapters(bookId, { fresh: true });
-  return Promise.all(chapters.map(async c => ({ name: c.fileName, text: await store.getSource(bookId, c.id) })));
+  return Promise.all(chapters.map(async ({ id, fileName }) => {
+    // The listing may be old, so the round is asked for afresh.
+    const { round } = await store.getChapter(bookId, id);
+    const [text, draft] = await Promise.all([store.getSource(bookId, id), store.getDraft(bookId, id, round)]);
+    return { name: fileName, text, pending: Object.keys(draft.edits).length };
+  }));
 }
 
 const folderFor = ({ id, title }) => title.replace(/[/\\:*?"<>|]/g, '-').replace(/^\.+/, '') || id;

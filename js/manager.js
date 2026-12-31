@@ -1,5 +1,5 @@
 // Pete's page: put chapters out, take them back, clean files, manage editors' links.
-import { startFirebase } from './firebase.js';
+import { startFirebase, isLocal } from './firebase.js';
 import { createStore } from './store.js';
 import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook, addDrawing, removeDrawing, saveSeries, removeSeries, placeBook } from './lib/flows.js';
 import { offerFiles, shownName, markdownFiles } from './lib/chapter-file.js';
@@ -48,6 +48,7 @@ let store, auth, authFns;
 const button = (label, action, fill = false) => h('button', { type: 'button', class: fill ? 'button fill' : 'button', onclick: action }, label);
 const notice = (...content) => main.replaceChildren(h('div', { class: 'notice' }, ...content));
 const day = date => formatStamp(date).slice(0, 10);
+const leftOut = names => (names.length ? ` Corrections not yet put out are not in it: ${names.join(', ')}.` : '');
 const comments = n => (n === 0 ? 'no comments' : `${n} comment${n === 1 ? '' : 's'}`);
 
 start().catch(error => {
@@ -188,12 +189,22 @@ async function showManager(user) {
           const named = shownName(c.file);
           try {
             let result = await putOut(deps(), input);
-            if (result.status === 'confirm-strip') {
-              const what = result.boxes ? `${result.boxes} comment box${result.boxes === 1 ? '' : 'es'}` : 'comment marks';
-              if (!confirm(`${named} still has ${what}. Remove and put it out?`)) { report(`${named}: not put out.`); continue; }
-              result = await putOut(deps(), { ...input, confirmStrip: true });
+            const agreed = {};
+            while (result.status.startsWith('confirm-')) {
+              let question;
+              if (result.status === 'confirm-strip') {
+                const what = result.boxes ? `${result.boxes} comment box${result.boxes === 1 ? '' : 'es'}` : 'comment marks';
+                question = `${named} still has ${what}. Remove and put it out?`;
+                agreed.confirmStrip = true;
+              } else {
+                question = `${named} has ${result.count} correction${result.count === 1 ? '' : 's'} made in the app. Uploading replaces them. Continue?`;
+                agreed.confirmCorrections = true;
+              }
+              if (!confirm(question)) break;
+              result = await putOut(deps(), { ...input, ...agreed });
             }
-            if (result.status === 'done') {
+            if (result.status.startsWith('confirm-')) report(`${named}: not put out.`);
+            else if (result.status === 'done') {
               c.tick.checked = false;
               report(`${named}: put out (round ${result.round}).`);
             } else report(`${named}: ${REASONS[result.reason]}`, true);
@@ -350,9 +361,11 @@ async function showManager(user) {
           );
         }
         // Withdrawing needs no records at all; the figure shown leaves out deleted ones.
-        const [records, count] = await Promise.all([
+        const [records, count, draft] = await Promise.all([
           store.countAll(book.id, chapter.id, chapter.round), store.countShown(book.id, chapter.id, chapter.round),
+          store.getDraft(book.id, chapter.id, chapter.round),
         ]);
+        const pending = Object.keys(draft.edits).length;
         const open = isOpen(chapter.closesAt, new Date());
         const where = { bookId: book.id, chId: chapter.id };
         const date = h('input', { type: 'date', class: 'date', value: day(open ? chapter.closesAt : new Date(Date.now() + 7 * 86400000)), 'aria-label': 'New closing date' });
@@ -407,7 +420,7 @@ async function showManager(user) {
           tick,
           h('span', { class: 'name' }, chapter.title),
           h('span', { class: open ? 'open' : 'quiet' },
-            `${open ? 'Open until' : 'Closed'} ${formatClosing(chapter.closesAt)} · ${comments(count)}`),
+            `${open ? 'Open until' : 'Closed'} ${formatClosing(chapter.closesAt)} · ${comments(count)}${pending ? ` · ${pending} not put out` : ''}`),
           !open && chapter.takenBack ? h('span', { class: 'badge' }, '✓ Taken back') : null,
           h('span', { class: 'actions' },
             read,
@@ -425,7 +438,7 @@ async function showManager(user) {
             })),
             button('Download clean copy', act(async () => {
               download([{ name: chapter.fileName, text: await store.getSource(book.id, chapter.id) }], 'clean');
-              report(`Downloaded a clean copy of ${chapter.fileName}. Look in your Downloads folder.`);
+              report(`Downloaded a clean copy of ${chapter.fileName}. Look in your Downloads folder.${leftOut(pending ? [chapter.title] : [])}`);
             })),
             roundsButton,
             records === 0 ? button('Withdraw', act(async () => {
@@ -457,8 +470,10 @@ async function showManager(user) {
           series.length ? button('Series…', () => { placing.hidden = false; shelf.select.focus(); }) : null,
           button('Download clean book', act(async () => {
             const files = await cleanBook(deps(), { bookId: book.id });
-            if (files.length) deliver(files, 'clean');
-            else report('This book has no chapters out.');
+            if (!files.length) return report('This book has no chapters out.');
+            deliver(files, 'clean');
+            const behind = files.filter(f => f.pending).map(f => f.name);
+            if (behind.length) report(leftOut(behind).trim(), true);
           }))),
         renaming, placing, h('ul', { class: 'rows' }, rows),
         selected.size > 1 ? h('p', {}, button('Take back the selected chapters', act(async () => {
@@ -493,6 +508,7 @@ async function showManager(user) {
     chapterBox.replaceChildren(
       h('h2', {}, 'Chapters'),
       h('p', { class: 'quiet' }, 'A clean copy is only a download without comments. Earlier rounds, with their comments, are under Rounds…'),
+      h('p', {}, h('a', { href: isLocal() ? 'author.html' : '/author/' }, 'Correct a closed chapter')),
       ...(books.length ? shown : [h('p', { class: 'quiet' }, 'Nothing has been put out yet.')]),
     );
   }
