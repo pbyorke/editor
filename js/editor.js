@@ -215,7 +215,7 @@ function showChapter(bookId, chId) {
     }).catch(error => console.error(error));
   }
   const list = h('div', { id: 'comments' });
-  const field = h('textarea', { maxLength: 2000, rows: 4, 'aria-label': 'Your comment', oninput: () => { draft.body = field.value; saveDraft(storage, key, draft); } });
+  const field = h('textarea', { maxLength: 2000, rows: 4, 'aria-label': 'Your comment', autocapitalize: 'none', oninput: () => { draft.body = field.value; saveDraft(storage, key, draft); } });
   const fieldTitle = h('strong');
   const note = h('p', { class: 'warning', role: 'status' });
   const saveButton = h('button', { type: 'button', class: 'button fill', onclick: () => save() }, 'Save');
