@@ -288,3 +288,36 @@ test('downloads without a connection fail; they never say there is nothing', asy
   await assert.rejects(everything({ store }), { code: 'unavailable' });
   await assert.rejects(cleanBook({ store }, { bookId: 'my-book' }), { code: 'unavailable' });
 });
+
+const edit = (i, t) => d => ({ ...d, edits: { ...d.edits, [i]: t } });
+
+test('two saves to different paragraphs are both kept', async () => {
+  await publish();
+  const second = createStore(env.authenticatedContext('mgr').firestore(), fs);
+  await Promise.all([manager.changeDraft('my-book', 'ch-01', 1, edit(0, 'a')), second.changeDraft('my-book', 'ch-01', 1, edit(1, 'b'))]);
+  const draft = await manager.getDraft('my-book', 'ch-01', 1);
+  assert.deepEqual(draft.edits, { 0: 'a', 1: 'b' });
+  assert.equal(draft.version, 2);
+});
+test('a draft is not mistaken for a round, and dies with its round', async () => {
+  await publish();
+  await manager.changeDraft('my-book', 'ch-01', 1, edit(0, 'a'));
+  assert.deepEqual((await manager.getTexts('my-book', 'ch-01')).rounds, []);
+  await assert.rejects(manager.changeDraft('my-book', 'ch-01', 2, edit(0, 'z')), /put out since/);
+  assert.deepEqual((await manager.getDraft('my-book', 'ch-01', 2)).edits, {});
+});
+test('a reviewer cannot read or write a draft', async () => {
+  await publish();
+  await ann.join('ann', code);
+  await assert.rejects(ann.getDraft('my-book', 'ch-01', 1));
+  await assert.rejects(ann.changeDraft('my-book', 'ch-01', 1, edit(0, 'a')));
+});
+test('corrections that changed since they were seen are not put out', async () => {
+  await publish();
+  await manager.changeDraft('my-book', 'ch-01', 1, edit(1, 'a'));
+  const chapter = { id: 'ch-01', number: 1, title: 'One', fileName: '01-one.md', text: 'x', round: 2, closesAt: tomorrow(), takenBack: false, withdrawn: false };
+  await assert.rejects(manager.putChapter('my-book', 'My Book', 'ch-01', chapter, 'x', null, { draftVersion: 0 }), /changed since/);
+  assert.equal(await manager.getSource('my-book', 'ch-01'), source);
+  await manager.putChapter('my-book', 'My Book', 'ch-01', chapter, 'x', null, { draftVersion: 1 });
+  assert.equal(await manager.getSource('my-book', 'ch-01'), 'x');
+});

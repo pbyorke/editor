@@ -11,6 +11,9 @@ export function createStore(db, fs) {
   const commentsOf = (b, c) => all('books', b, 'chapters', c, 'comments');
   const commentAt = (b, c, id) => at('books', b, 'chapters', c, 'comments', id);
   const roundQuery = (b, c, round) => fs.query(commentsOf(b, c), fs.where('round', '==', round));
+  // Corrections made in the app, for one round; those of another round count for nothing.
+  const draftAt = (b, c) => textAt(b, c, 'draft');
+  const draftFrom = (snap, round) => (snap.data()?.round === round ? snap.data() : { round, version: 0, edits: {}, done: [] });
   // Without a connection getDocs answers from the cache, perhaps with nothing. fresh fails instead.
   const reader = fresh => (fresh ? fs.getDocsFromServer : fs.getDocs);
   const denied = error => error?.code === 'permission-denied';
@@ -113,12 +116,24 @@ export function createStore(db, fs) {
       const { docs } = await fs.getDocsFromServer(textsOf(bookId, chId));
       return {
         source: docs.find(d => d.id === 'source')?.data().text ?? null,
-        rounds: docs.filter(d => d.id !== 'source')
+        rounds: docs.filter(d => d.id.startsWith('round-'))
           .map(d => d.data())
           .map(({ round, fileName, text }) => ({ round, fileName, text }))
           .sort((a, b) => a.round - b.round),
       };
     },
+    async getDraft(bookId, chId, round) {
+      return draftFrom(await fs.getDocFromServer(draftAt(bookId, chId)), round);
+    },
+    /** Reads, changes and writes in one step, so two people do not undo each other's work. */
+    changeDraft: (bookId, chId, round, change) => fs.runTransaction(db, async step => {
+      const chapter = await step.get(chapterAt(bookId, chId));
+      if (chapter.data()?.round !== round) throw new Error('This chapter has been put out since you opened it. Reload the page.');
+      const draft = draftFrom(await step.get(draftAt(bookId, chId)), round);
+      const next = { ...change(draft), round, version: draft.version + 1 };
+      step.set(draftAt(bookId, chId), next);
+      return next;
+    }),
     async getComments(bookId, chId, round) {
       return (await fs.getDocsFromServer(roundQuery(bookId, chId, round))).docs.map(toComment);
     },
@@ -136,12 +151,16 @@ export function createStore(db, fs) {
     setBookSeries: (bookId, { seriesId, place }) => fs.updateDoc(at('books', bookId), { seriesId, place }),
     /** Keeps the text it replaces, all in one step: no text is lost if two managers
         put the same chapter out at once.
-        shelf: the series and place of a new book; without it the book keeps what it has. */
-    putChapter: (bookId, bookTitle, chId, { id, ...chapter }, source, shelf = null) => fs.runTransaction(db, async step => {
+        shelf: the series and place of a new book; without it the book keeps what it has.
+        draftVersion: the corrections being put out, which must not have changed. */
+    putChapter: (bookId, bookTitle, chId, { id, ...chapter }, source, shelf = null, { draftVersion } = {}) => fs.runTransaction(db, async step => {
       const old = await step.get(chapterAt(bookId, chId));
       const oldText = await step.get(textAt(bookId, chId, 'source'));
       const { round = 0, fileName } = old.data() ?? {};
       if (round !== chapter.round - 1) throw new Error('This chapter has just been put out by someone else. Reload the page.');
+      if (draftVersion !== undefined && draftFrom(await step.get(draftAt(bookId, chId)), round).version !== draftVersion) {
+        throw new Error('The corrections changed since you looked. Look at What changed again.');
+      }
       if (oldText.exists()) {
         step.set(textAt(bookId, chId, `round-${round}`), { round, fileName, text: oldText.data().text, replaced: fs.serverTimestamp() });
       }
