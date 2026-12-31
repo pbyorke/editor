@@ -3,14 +3,14 @@ import { makeZip } from '../lib/zip.js';
 import { formatStamp } from '../lib/dates.js';
 import { h } from './dom.js';
 
-export function download(files, kind) {
+/** zip: true makes a .zip even of one file. */
+export function download(files, kind, { zip = files.length > 1 } = {}) {
   if (!files.length) return;
-  const one = files.length === 1;
-  const blob = one
+  const blob = !zip
     ? new Blob([files[0].text], { type: 'text/markdown;charset=utf-8' })
     : new Blob([makeZip(files)], { type: 'application/zip' });
   const url = URL.createObjectURL(blob);
-  const link = h('a', { href: url, download: one ? files[0].name : `${kind}-${formatStamp(new Date()).slice(0, 10)}.zip` });
+  const link = h('a', { href: url, download: !zip ? files[0].name : `${kind}-${formatStamp(new Date()).slice(0, 10)}.zip` });
   document.body.append(link);
   link.click();
   link.remove();

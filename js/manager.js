@@ -4,6 +4,7 @@ import { createStore } from './store.js';
 import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook, addDrawing, removeDrawing, saveSeries, removeSeries, placeBook } from './lib/flows.js';
 import { offerFiles, shownName, markdownFiles } from './lib/chapter-file.js';
 import { stripComments } from './lib/comment-file.js';
+import { listRounds, roundFiles, cleanBook, everything } from './lib/archive.js';
 import { closingInstant, formatClosing, formatStamp, isOpen } from './lib/dates.js';
 import { newCode, newEditorId, linkFor, cleanName } from './lib/links.js';
 import { safeStorage } from './lib/safe-storage.js';
@@ -109,9 +110,10 @@ async function showManager(user) {
   const putBox = h('section');
   const seriesBox = h('section');
   const chapterBox = h('section');
+  const backupBox = h('section');
   const cleanBox = h('section');
   const editorBox = h('section');
-  main.replaceChildren(log, putBox, seriesBox, chapterBox, cleanBox, editorBox);
+  main.replaceChildren(log, putBox, seriesBox, chapterBox, backupBox, cleanBox, editorBox);
 
   // As last fetched, for the choices of series.
   let series = [], books = [];
@@ -282,6 +284,39 @@ async function showManager(user) {
       rows.length ? h('ul', { class: 'rows' }, rows) : '', addSeries);
   }
 
+  /** Hands files over and says so. */
+  const deliver = (files, kind) => {
+    download(files, kind);
+    report(files.length === 1
+      ? `Downloaded ${files[0].name}. Look in your Downloads folder.`
+      : `Downloaded ${files.length} files in one .zip file. Look in your Downloads folder.`);
+  };
+
+  /** Every round of a chapter, to download. Nothing here changes the chapter. */
+  function roundLines(where, rounds) {
+    return h('ul', { class: 'rows' }, rounds.map((one, i) => {
+      const name = `Round ${one.round}`;
+      return h('li', {},
+        h('span', { class: 'name' }, i === 0 ? `${name} (now)` : name),
+        one.text === null ? h('span', { class: 'quiet' }, 'its text is only in the GitHub history') : null,
+        h('span', { class: 'actions' },
+          one.text === null ? null : button('Download text', () => deliver(roundFiles(one, []), 'rounds')),
+          button('Download with comments', async event => {
+            const pressed = event.currentTarget;
+            pressed.disabled = true;
+            try {
+              const all = await store.getComments(where.bookId, where.chId, one.round);
+              if (all.length) deliver(roundFiles(one, all), 'rounds');
+              else report(`${name} has no comments.`);
+            } catch (error) {
+              console.error(error);
+              report(`Could not read the comments: ${error.message}`, true);
+            }
+            pressed.disabled = false;
+          })));
+    }));
+  }
+
   async function drawChapters() {
     [books, series] = await Promise.all([store.listBooks(), store.listSeries()]);
     drawSeries();
@@ -350,6 +385,24 @@ async function showManager(user) {
           }
           read.disabled = false;
         });
+        const past = h('div', { class: 'comments-panel', hidden: true });
+        const roundsButton = button('Rounds…', async () => {
+          if (!past.hidden) {
+            past.hidden = true;
+            roundsButton.textContent = 'Rounds…';
+            return;
+          }
+          roundsButton.disabled = true;
+          try {
+            past.replaceChildren(roundLines(where, await listRounds(deps(), where)));
+            past.hidden = false;
+            roundsButton.textContent = 'Hide rounds';
+          } catch (error) {
+            console.error(error);
+            report(`Could not read the rounds: ${error.message}`, true);
+          }
+          roundsButton.disabled = false;
+        });
         return h('li', {},
           tick,
           h('span', { class: 'name' }, chapter.title),
@@ -374,12 +427,14 @@ async function showManager(user) {
               download([{ name: chapter.fileName, text: await store.getSource(book.id, chapter.id) }], 'clean');
               report(`Downloaded a clean copy of ${chapter.fileName}. Look in your Downloads folder.`);
             })),
+            roundsButton,
             records === 0 ? button('Withdraw', act(async () => {
               if (confirm(`Withdraw ${chapter.title}? Reviewers will no longer see it.`)) await withdrawChapter(deps(), where);
             })) : null,
           ),
           art,
           panel,
+          past,
         );
       }));
       const newTitle = h('input', { value: book.title, 'aria-label': `New title for ${book.title}` });
@@ -399,7 +454,12 @@ async function showManager(user) {
       const inside = h('div', {},
         h('p', { class: 'actions' },
           button('Rename book', () => { renaming.hidden = false; newTitle.select(); }),
-          series.length ? button('Series…', () => { placing.hidden = false; shelf.select.focus(); }) : null),
+          series.length ? button('Series…', () => { placing.hidden = false; shelf.select.focus(); }) : null,
+          button('Download clean book', act(async () => {
+            const files = await cleanBook(deps(), { bookId: book.id });
+            if (files.length) deliver(files, 'clean');
+            else report('This book has no chapters out.');
+          }))),
         renaming, placing, h('ul', { class: 'rows' }, rows),
         selected.size > 1 ? h('p', {}, button('Take back the selected chapters', act(async () => {
           const files = [];
@@ -432,10 +492,22 @@ async function showManager(user) {
     });
     chapterBox.replaceChildren(
       h('h2', {}, 'Chapters'),
-      h('p', { class: 'quiet' }, 'A clean copy is only a download without comments. Comments stay here until a chapter is taken back and put out again.'),
+      h('p', { class: 'quiet' }, 'A clean copy is only a download without comments. Earlier rounds, with their comments, are under Rounds…'),
       ...(books.length ? shown : [h('p', { class: 'quiet' }, 'Nothing has been put out yet.')]),
     );
   }
+
+  backupBox.replaceChildren(
+    h('h2', {}, 'Backup'),
+    h('div', { class: 'panel stack' },
+      h('p', {}, 'One .zip file with every book, every round and every comment. Nothing else keeps a copy, so download it now and then, and before removing anything. Drawings and reviewers’ links are not in it.'),
+      h('div', {}, button('Download everything', act(async () => {
+        const files = await everything(deps());
+        if (!files.length) return report('There is nothing to download yet.');
+        download(files, 'everything', { zip: true });
+        report(`Downloaded everything: ${files.length} file${files.length === 1 ? '' : 's'} in one .zip file. Look in your Downloads folder.`);
+      })))),
+  );
 
   cleanBox.replaceChildren(
     h('h2', {}, 'Clean files'),
