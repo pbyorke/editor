@@ -2,13 +2,13 @@
 import { startFirebase, isLocal } from './firebase.js';
 import { createStore } from './store.js';
 import { changeDate } from './lib/flows.js';
-import { loadCorrections, saveParagraph, setDone } from './lib/correct.js';
-import { formatClosing, isOpen } from './lib/dates.js';
+import { loadCorrections, saveParagraph, setDone, listChanges, putOutCorrections } from './lib/correct.js';
+import { formatClosing, formatStamp, closingInstant, isOpen } from './lib/dates.js';
 import { groupBooks } from './lib/series.js';
 import { safeStorage } from './lib/safe-storage.js';
 import { foldMemory } from './lib/folds.js';
 import { folding } from './ui/folding.js';
-import { renderCorrections } from './ui/correct-view.js';
+import { renderCorrections, renderChanges, failure } from './ui/correct-view.js';
 import { popup } from './ui/popup.js';
 import { pageBusy } from './ui/busy-view.js';
 import { h } from './ui/dom.js';
@@ -92,7 +92,7 @@ async function route() {
   const params = new URLSearchParams(location.search);
   const [bookId, chId] = [params.get('book'), params.get('chapter')];
   notice(h('p', {}, 'Loading…'));
-  if (bookId && chId) return showChapter({ bookId, chId });
+  if (bookId && chId) return showChapter({ bookId, chId }, params.get('view') === 'changes');
   return showList();
 }
 
@@ -157,19 +157,59 @@ async function showList() {
   );
 }
 
-async function showChapter(where) {
+async function showChapter(where, changes) {
   const data = await loadCorrections(deps(), where);
   const { chapter } = data;
   const back = button('‹ Chapters', () => go(''));
   if (isOpen(chapter.closesAt, new Date())) {
     return main.replaceChildren(h('div', { class: 'notice' }, h('p', {}, `${chapter.title} is open. Close it first.`), back));
   }
-  const list = h('div', { class: 'correcting' });
   const at = { ...where, round: chapter.round };
+  if (changes) return showChanges(data, at);
+  const list = h('div', { class: 'correcting' });
+  const look = [0, 1].map(() => button('', () => go(`${chapterSearch(where)}&view=changes`), true));
+  const count = edits => look.forEach(b => { b.textContent = `What changed (${Object.keys(edits).length})`; });
+  count(data.draft.edits);
   const view = renderCorrections(list, data, {
-    onSave: (index, typed) => saveParagraph(deps(), { ...at, index, typed }),
+    onSave: async (index, typed) => {
+      const draft = await saveParagraph(deps(), { ...at, index, typed });
+      count(draft.edits);
+      return draft;
+    },
     onDone: (commentId, done) => setDone(deps(), { ...at, commentId, done }),
   });
   unsaved = view.unsaved;
-  main.replaceChildren(h('div', { class: 'chapter-head' }, back), h('h2', {}, chapter.title), list);
+  main.replaceChildren(h('div', { class: 'chapter-head correcting' }, back, look[0]), h('h2', {}, chapter.title), list,
+    h('div', { class: 'chapter-foot correcting' }, look[1]));
+}
+
+/** What changed, and below it the means to put the chapter out again. */
+function showChanges({ chapter, source, draft }, at) {
+  const list = h('div', { class: 'correcting' });
+  renderChanges(list, listChanges(source, draft.edits));
+  const inAWeek = formatStamp(new Date(Date.now() + 7 * 86400000)).slice(0, 10);
+  const closes = h('input', { type: 'date', class: 'date', value: inAWeek, 'aria-label': 'Close on' });
+  const problem = h('p', { class: 'warning', role: 'status' });
+  const put = button('Put out again', async () => {
+    problem.textContent = '';
+    try {
+      const closesAt = closingInstant(closes.value);
+      if (!confirm('Put this chapter out again? Reviewers will see the new text without the old comments.')) return;
+      put.disabled = true;
+      const { round } = await putOutCorrections(deps(), { ...at, version: draft.version, closesAt });
+      popup(`${chapter.title} is out again (round ${round}).`);
+      history.pushState(null, '', location.pathname);
+      scrollTo(0, 0);
+      await route();
+    } catch (error) {
+      console.error(error);
+      problem.textContent = failure(error);
+      put.disabled = false;
+    }
+  }, true);
+  main.replaceChildren(
+    h('div', { class: 'chapter-head correcting' }, button('‹ Back to correcting', () => go(chapterSearch(at)))),
+    h('h2', {}, `What changed in ${chapter.title}`), list,
+    h('div', { class: 'panel stack correcting' }, h('label', {}, 'Close on', closes), h('div', {}, put), problem),
+  );
 }

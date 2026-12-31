@@ -1,5 +1,6 @@
 // A chapter paragraph by paragraph for correcting, each with its comments under it.
 import { maskHidden, noteRanges } from '../lib/text.js';
+import { wordDiff } from '../lib/diff.js';
 import { buildThreads } from '../lib/threads.js';
 import { excerpt } from '../lib/excerpt.js';
 import { renderChapter } from './chapter-view.js';
@@ -126,4 +127,15 @@ export function renderCorrections(el, data, { onSave, onDone }) {
     return section;
   }));
   return { unsaved: () => [...boxes.values()].some(changed => changed()) };
+}
+
+/** Each changed paragraph, old beside new, with the words that differ marked. */
+export function renderChanges(el, changes) {
+  if (!changes.length) return el.replaceChildren(h('p', { class: 'quiet' }, 'Nothing has changed.'));
+  const side = (label, runs) => h('div', {}, h('div', { class: 'quiet' }, label),
+    h('div', { class: 'stored' }, runs.length ? runs.map(r => (r.changed ? h('mark', {}, r.text) : r.text)) : h('span', { class: 'quiet' }, '(deleted)')));
+  el.replaceChildren(...changes.map(({ before, after }) => {
+    const words = wordDiff(before, after);
+    return h('div', { class: 'para change' }, side('Old', words.before), side('New', words.after));
+  }));
 }

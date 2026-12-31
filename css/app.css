@@ -151,3 +151,6 @@ input.date { width: auto; }
 .para textarea { margin-bottom: 8px; line-height: 1.5; }
 .para .comments-panel { margin-top: 10px; }
 .done { display: inline-flex; align-items: center; gap: 6px; padding: 6px 0; }
+.change { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.change .stored { font-family: Georgia, "Times New Roman", serif; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .change { grid-template-columns: 1fr; } }
