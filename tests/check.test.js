@@ -29,3 +29,7 @@ test('nothing changed, no comments, a deleted paragraph and a comment elsewhere'
   assert.match(build({ draft: { edits: { 1: '' }, done: [] } }), /New: \(deleted\)/);
   assert.match(build({ draft: { edits: { 2: 'x' }, done: [] } }), /Comment 1, on an unchanged paragraph/);
 });
+test('a first name that is also a word is replaced only when written as a name', () => {
+  const text = build({ comments: [say('c1', 'ea', 'Will Stone', 'Weak?'), say('c2', 'eb', 'Bo', 'He will go, Will is right, says will stone.', { parent: 'c1' })] });
+  assert.match(text, /He will go, Reviewer 1 is right, says Reviewer 1\./);
+});

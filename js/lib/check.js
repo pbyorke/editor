@@ -9,19 +9,25 @@ const INSTRUCTIONS = "You are checking corrections to one chapter of a novel bef
 
 /** Reviewers are numbered in the order they first commented, and their names taken out of comments. */
 function unnamed(comments) {
-  const numbers = new Map(), labels = new Map();
+  const numbers = new Map(), full = new Map(), first = new Map();
   for (const c of [...comments].sort((a, b) => a.created - b.created)) {
     if (!numbers.has(c.editorId)) numbers.set(c.editorId, `Reviewer ${numbers.size + 1}`);
-    const label = numbers.get(c.editorId);
-    const [first] = c.name.trim().split(/\s+/);
-    for (const name of [c.name.trim(), first.length >= 3 ? first : '']) if (name) labels.set(name.toLowerCase(), label);
+    const label = numbers.get(c.editorId), name = c.name.trim();
+    const [word] = name.split(/\s+/);
+    if (name) full.set(name.toLowerCase(), label);
+    if (word !== name && word.length >= 3) first.set(word, label);
   }
-  // Longest first, so a full name is taken whole.
-  const names = [...labels.keys()].sort((a, b) => b.length - a.length).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const any = names.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${names.join('|')})(?![\\p{L}\\p{N}])`, 'giu') : null;
+  // A full name in any case; a first name only as written, so that "Will" does not take every "will".
+  const replace = (text, names, flags, label) => {
+    if (!names.size) return text;
+    // Longest first, so a longer name is taken whole.
+    const any = [...names.keys()].sort((a, b) => b.length - a.length).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    return text.replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${any})(?![\\p{L}\\p{N}])`, flags), label);
+  };
+  const clean = body => replace(replace(body, full, 'giu', found => full.get(found.toLowerCase())), first, 'gu', found => first.get(found));
   return {
     who: c => numbers.get(c.editorId),
-    body: c => (c.deleted ? '(deleted)' : any ? c.body.replace(any, found => labels.get(found.toLowerCase())) : c.body),
+    body: c => (c.deleted ? '(deleted)' : clean(c.body)),
   };
 }
 
