@@ -1,10 +1,9 @@
-// Pete's actions. The order is fixed: check, save to history, then change the store,
-// so a failure part way leaves something that can safely be tried again.
+// The managers' actions. The order is fixed: check, then change the store, so a
+// failure part way leaves something that can safely be tried again.
 import { readChapterFile, bookIdFor, chapterIdFor } from './chapter-file.js';
 import { buildDownload, stripComments, countCommentBoxes, hasReservedMarks } from './comment-file.js';
 import { planPutOut, canTakeBack, canWithdraw } from './rounds.js';
 import { maskHidden } from './text.js';
-import { pathFor } from './history.js';
 import { formatStamp, isOpen } from './dates.js';
 
 const isPlace = n => Number.isInteger(n) && n >= 1;
@@ -19,7 +18,7 @@ async function mustFind(store, bookId, chId) {
   return chapter;
 }
 
-export async function putOut({ store, history, now }, { bookTitle, fileName, source, closesAt, number, title, confirmStrip, shelf = null }) {
+export async function putOut({ store, now }, { bookTitle, fileName, source, closesAt, number, title, confirmStrip, shelf = null }) {
   const found = readChapterFile(fileName, source);
   const chapterNumber = number ?? found.number;
   const chapterTitle = title?.trim() || found.title;
@@ -46,7 +45,6 @@ export async function putOut({ store, history, now }, { bookTitle, fileName, sou
   const plan = planPutOut(existing, count, now());
   if (!plan.ok) return refused(plan.reason);
 
-  await history.save(pathFor(bookId, chapterNumber), clean, `${book}, chapter ${chapterNumber}: round ${plan.round} put out`);
   await store.putChapter(bookId, book, chId, {
     number: chapterNumber, title: chapterTitle, fileName, text: maskHidden(clean),
     round: plan.round, closesAt, takenBack: false, withdrawn: false,
@@ -54,7 +52,7 @@ export async function putOut({ store, history, now }, { bookTitle, fileName, sou
   return { status: 'done', round: plan.round };
 }
 
-export async function takeBack({ store, history, now }, { bookId, chId, bookTitle }) {
+export async function takeBack({ store, now }, { bookId, chId }) {
   const chapter = await mustFind(store, bookId, chId);
   if (!canTakeBack(chapter, now())) throw new Error('This chapter is still open.');
   // Close it by the server's clock first, so no comment can arrive after the reading.
@@ -63,14 +61,13 @@ export async function takeBack({ store, history, now }, { bookId, chId, bookTitl
   const comments = await store.getComments(bookId, chId, chapter.round);
   const text = buildDownload(source, comments, formatStamp);
   if (stripComments(text) !== source) {
-    throw new Error('The comments could not be added without changing your text, so nothing was saved.');
+    throw new Error('The comments could not be added without changing your text, so nothing was downloaded.');
   }
-  await history.save(pathFor(bookId, chapter.number), text, `${bookTitle}, chapter ${chapter.number}: round ${chapter.round} commented`);
   await store.markTakenBack(bookId, chId);
   return { fileName: chapter.fileName, text };
 }
 
-/** Changes only the title shown. The ID, chapters, comments and history stay where they are. */
+/** Changes only the title shown. The ID, chapters, rounds and comments stay where they are. */
 export async function renameBook({ store }, { bookId, title }) {
   const next = title.trim();
   if (!next) throw new Error('Type a book title.');
@@ -141,7 +138,7 @@ export async function withdrawChapter({ store, now }, { bookId, chId }) {
   await store.withdraw(bookId, chId);
 }
 
-/** For good: the chapter and its comments leave the app. Git keeps what was saved. */
+/** For good: the chapter, all its rounds and its comments are erased, and nothing else keeps them. */
 export async function removeChapter({ store }, { bookId, chId }) {
   const chapter = await store.getChapter(bookId, chId);
   if (!chapter) throw new Error('That chapter was not found.');

@@ -20,8 +20,7 @@ await env.withSecurityRulesDisabled(async context => {
     await store.createInvite({ code, editorId: newEditorId(), displayName });
     console.log(`${displayName}: ${linkFor('http://localhost:5005/', code)}`);
   }
-  const history = { save: async () => ({ committed: true }) };
-  const deps = { store, history, now: () => new Date() };
+  const deps = { store, now: () => new Date() };
   const chapter = (n, title) => `# Chapter ${n}: ${title}\n\n%% a hidden note %%\n\nThe harbor lights came on *one by one*. She counted them twice before she answered him.\n\n"We could wait for morning," he said. Nobody on the dock seemed to think much of the idea, and the tide was already turning.\n\n---\n\nBy [[Old Pier|the old pier]] a bell rang <b>twice</b>.\n`;
   const inDays = d => new Date(Date.now() + d * 86400000);
   await putOut(deps, { bookTitle: 'A Made-up Book', fileName: '01-harbor.md', source: chapter(1, 'The Harbor'), closesAt: inDays(7) });

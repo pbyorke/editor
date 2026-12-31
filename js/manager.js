@@ -1,7 +1,6 @@
 // Pete's page: put chapters out, take them back, clean files, manage editors' links.
-import { startFirebase, isLocal } from './firebase.js';
+import { startFirebase } from './firebase.js';
 import { createStore } from './store.js';
-import { createHistory } from './lib/history.js';
 import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook, addDrawing, removeDrawing, saveSeries, removeSeries, placeBook } from './lib/flows.js';
 import { offerFiles, shownName, markdownFiles } from './lib/chapter-file.js';
 import { stripComments } from './lib/comment-file.js';
@@ -34,8 +33,6 @@ const REASONS = {
   'no-place': 'Type the book’s number in its series: a whole number, 1 or more.',
   'past-date': 'Choose a closing date that has not passed.',
 };
-const fakeHistory = isLocal() && new URLSearchParams(location.search).get('history') === 'fake';
-const NO_KEY = 'No GitHub key is saved in this browser. Save one under “GitHub key” at the top of this page before putting out or taking back. A private window does not keep it.';
 
 const main = document.getElementById('main');
 const who = document.getElementById('who');
@@ -92,18 +89,14 @@ async function showManager(user) {
     );
   }
 
-  const github = token => busy.wrap(createHistory({ token }));
-  const history = () => (fakeHistory ? busy.wrap(memoryHistory) : github(storage.get(KEY)));
-  const deps = () => ({ store, history: history(), now: () => new Date() });
+  storage.remove(KEY); // left by versions that saved to GitHub
+  const deps = () => ({ store, now: () => new Date() });
   const log = h('ul', { class: 'log', role: 'status' });
   /** Adds to the list at the top and shows a popup where Pete is looking. */
   const report = (text, bad = false, short = text) => {
     log.prepend(h('li', { class: bad ? 'warning' : '' }, text));
     popup(short, { bad });
   };
-  const hasKey = () => fakeHistory || Boolean(storage.get(KEY));
-  const keyWarnings = [h('p', { class: 'warning' }, NO_KEY), h('p', { class: 'warning' }, NO_KEY)];
-  const showKeyWarnings = () => keyWarnings.forEach(p => { p.hidden = hasKey(); });
   /** Runs an action, shows any failure in plain words, then redraws the lists. */
   const act = action => async event => {
     const pressed = event?.currentTarget;
@@ -113,32 +106,12 @@ async function showManager(user) {
     await Promise.all([drawChapters(), drawEditors()]).catch(error => report(error.message, true));
   };
 
-  const keyBox = h('section');
   const putBox = h('section');
   const seriesBox = h('section');
   const chapterBox = h('section');
   const cleanBox = h('section');
   const editorBox = h('section');
-  main.replaceChildren(log, keyBox, putBox, seriesBox, chapterBox, cleanBox, editorBox);
-
-  // The GitHub key stays in this browser.
-  function drawKey() {
-    showKeyWarnings();
-    if (fakeHistory) return keyBox.replaceChildren(h('p', { class: 'warning' }, 'Practice mode: nothing is saved to GitHub.'));
-    const field = h('input', { type: 'password', autocomplete: 'off', placeholder: 'GitHub key', 'aria-label': 'GitHub key' });
-    keyBox.replaceChildren(h('h2', {}, 'GitHub key'), storage.get(KEY)
-      ? h('div', { class: 'panel actions' }, h('span', { class: 'name' }, 'A key is saved in this browser.'),
-        button('Check it', act(async () => { await history().check(); report('The key works and editor-books is private.'); })),
-        button('Forget key', () => { storage.remove(KEY); drawKey(); report('The key was removed from this browser.'); }))
-      : h('div', { class: 'panel actions' }, field, button('Save key', act(async () => {
-        const token = field.value.trim();
-        if (!token) return;
-        await github(token).check();
-        storage.set(KEY, token);
-        report('The key works and is saved in this browser.');
-        drawKey();
-      }), true)));
-  }
+  main.replaceChildren(log, putBox, seriesBox, chapterBox, cleanBox, editorBox);
 
   // As last fetched, for the choices of series.
   let series = [], books = [];
@@ -199,7 +172,6 @@ async function showManager(user) {
       offered,
       h('label', {}, 'Book', bookSelect), newBook, newShelfLine,
       h('label', {}, 'Close on', closes),
-      keyWarnings[0],
       h('div', {}, button('Put out', act(async () => {
         const picked = chosen.filter(c => c.tick.checked);
         if (!picked.length) throw new Error('Tick at least one file.');
@@ -335,7 +307,7 @@ async function showManager(user) {
             h('span', { class: 'name' }, chapter.title),
             h('span', { class: 'quiet' }, 'Withdrawn'),
             button('Remove', act(async () => {
-              if (!confirm(`Remove ${chapter.title} for good? Its comments are erased from the app. Your GitHub history keeps what was saved there.`)) return;
+              if (!confirm(`Remove ${chapter.title} for good? Its text, all its rounds and its comments are erased, and nothing else keeps them. Use Download everything first if you may want them.`)) return;
               await removeChapter(deps(), { bookId: book.id, chId: chapter.id });
               drawings.delete(`${book.id}/${chapter.id}`);
               report(`Removed ${chapter.title}.`);
@@ -347,7 +319,7 @@ async function showManager(user) {
           store.countAll(book.id, chapter.id, chapter.round), store.countShown(book.id, chapter.id, chapter.round),
         ]);
         const open = isOpen(chapter.closesAt, new Date());
-        const where = { bookId: book.id, chId: chapter.id, bookTitle: book.title };
+        const where = { bookId: book.id, chId: chapter.id };
         const date = h('input', { type: 'date', class: 'date', value: day(open ? chapter.closesAt : new Date(Date.now() + 7 * 86400000)), 'aria-label': 'New closing date' });
         const tick = open ? null : h('input', { type: 'checkbox', 'aria-label': `Select ${chapter.title}` });
         if (tick) selected.set(tick, where);
@@ -461,10 +433,8 @@ async function showManager(user) {
     chapterBox.replaceChildren(
       h('h2', {}, 'Chapters'),
       h('p', { class: 'quiet' }, 'A clean copy is only a download without comments. Comments stay here until a chapter is taken back and put out again.'),
-      keyWarnings[1],
       ...(books.length ? shown : [h('p', { class: 'quiet' }, 'Nothing has been put out yet.')]),
     );
-    showKeyWarnings();
   }
 
   cleanBox.replaceChildren(
@@ -538,19 +508,7 @@ async function showManager(user) {
     }));
   }
 
-  drawKey();
   await Promise.all([drawChapters(), drawEditors()]);
 }
 
 const toFile = ({ fileName, text }) => ({ name: fileName, text });
-
-// Used only in practice mode on this computer.
-const saved = new Map();
-const memoryHistory = {
-  async check() {},
-  async save(path, content) {
-    const committed = saved.get(path) !== content;
-    saved.set(path, content);
-    return { committed };
-  },
-};

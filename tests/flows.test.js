@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook, addDrawing, removeDrawing, saveSeries, removeSeries, placeBook } from '../js/lib/flows.js';
 
-// In-memory stand-ins that behave like the real store and history.
+// In-memory stand-ins that behave like the real store.
 function world() {
-  const chapters = new Map(), sources = new Map(), comments = [], writes = [], saved = new Map(), commits = [];
+  const chapters = new Map(), sources = new Map(), comments = [], writes = [];
   const key = (b, c) => `${b}/${c}`;
   const books = new Map(), shelves = new Map(), series = new Map();
   const store = {
@@ -30,29 +30,19 @@ function world() {
     async markTakenBack(b, c) { writes.push('taken'); chapters.get(key(b, c)).takenBack = true; },
     async withdraw(b, c) { writes.push('withdraw'); chapters.get(key(b, c)).withdrawn = true; },
   };
-  const history = {
-    fail: false,
-    async save(path, content, message) {
-      if (this.fail) throw new Error('GitHub down');
-      if (saved.get(path) === content) return { committed: false };
-      saved.set(path, content); commits.push(message); return { committed: true };
-    },
-  };
   let time = new Date(2026, 11, 1);
-  const deps = { store, history, now: () => time };
+  const deps = { store, now: () => time };
   const addComment = (round = 1) => comments.push({ key: 'my-book/ch-01', round, id: `c${comments.length}`, parent: null, position: 10, editorId: 'e', name: 'Ann', body: 'hm', created: time, deleted: false });
-  return { deps, store, history, books, chapters, sources, writes, saved, commits, addComment, later: d => { time = d; } };
+  return { deps, store, books, chapters, sources, writes, addComment, later: d => { time = d; } };
 }
 const closes = new Date(2026, 11, 11, 23, 59), after = new Date(2026, 11, 12);
 const source = '# One\n\n%% secret %%\nSome words here.\n';
 const input = (extra = {}) => ({ bookTitle: 'My Book', fileName: '01-one.md', source, closesAt: closes, ...extra });
 const where = { bookId: 'my-book', chId: 'ch-01', bookTitle: 'My Book' };
 
-test('putting out saves to history first, then stores the chapter', async () => {
+test('putting out stores the chapter', async () => {
   const w = world();
   assert.deepEqual(await putOut(w.deps, input()), { status: 'done', round: 1 });
-  assert.equal(w.saved.get('my-book/chapter-01.md'), source);
-  assert.deepEqual(w.commits, ['My Book, chapter 1: round 1 put out']);
   assert.deepEqual(w.chapters.get('my-book/ch-01'), { id: 'ch-01', number: 1, title: 'One', fileName: '01-one.md', text: w.chapters.get('my-book/ch-01').text, round: 1, closesAt: closes, takenBack: false, withdrawn: false });
 });
 test('hidden notes are kept from editors and kept in the download', async () => {
@@ -65,11 +55,6 @@ test('hidden notes are kept from editors and kept in the download', async () => 
   w.later(after);
   assert.ok((await takeBack(w.deps, where)).text.includes('%% secret %%'));
 });
-test('if history fails, nothing is stored', async () => {
-  const w = world(); w.history.fail = true;
-  await assert.rejects(putOut(w.deps, input()), /GitHub down/);
-  assert.deepEqual(w.writes, []);
-});
 test('if storing fails, trying again finishes the same round', async () => {
   const w = world(); w.store.fail = true;
   await assert.rejects(putOut(w.deps, input()), /store down/);
@@ -81,7 +66,6 @@ test('a file with comment boxes asks first, then stores none', async () => {
   const boxed = '# One\n\nWords.⟦1⟧\n\n> [!comment] 1 · Ann · 2026-12-03 14:10\n> hm\n';
   assert.deepEqual(await putOut(w.deps, input({ source: boxed })), { status: 'confirm-strip', boxes: 1 });
   assert.deepEqual(w.writes, []);
-  assert.equal(w.saved.size, 0);
   assert.equal((await putOut(w.deps, input({ source: boxed, confirmStrip: true }))).status, 'done');
   assert.equal(w.sources.get('my-book/ch-01'), '# One\n\nWords.\n');
 });
@@ -110,20 +94,18 @@ test('taking back an open chapter writes nothing', async () => {
   await assert.rejects(takeBack(w.deps, where), /still open/);
   assert.deepEqual(w.writes, []);
 });
-test('take back builds the file, commits it and allows the next round', async () => {
+test('take back builds the file and allows the next round', async () => {
   const w = world(); await putOut(w.deps, input()); w.addComment(); w.later(after);
   const got = await takeBack(w.deps, where);
   assert.equal(got.fileName, '01-one.md');
   assert.match(got.text, /\[!comment\] 1 · Ann/);
-  assert.equal(w.saved.get('my-book/chapter-01.md'), got.text);
-  assert.equal(w.commits.at(-1), 'My Book, chapter 1: round 1 commented');
-  await takeBack(w.deps, where);
-  assert.equal(w.commits.length, 2);
+  assert.deepEqual(await takeBack(w.deps, where), got);
   assert.equal((await putOut(w.deps, input({ closesAt: new Date(2027, 0, 1) }))).round, 2);
 });
-test('if history fails, the chapter is not marked taken back', async () => {
-  const w = world(); await putOut(w.deps, input()); w.later(after); w.history.fail = true;
-  await assert.rejects(takeBack(w.deps, where));
+test('if the comments cannot be read, the chapter is not marked taken back', async () => {
+  const w = world(); await putOut(w.deps, input()); w.later(after);
+  w.store.getComments = async () => { throw new Error('offline'); };
+  await assert.rejects(takeBack(w.deps, where), /offline/);
   assert.equal(w.chapters.get('my-book/ch-01').takenBack, false);
 });
 test('a later date reopens a closed chapter; closing early does not', async () => {
@@ -134,11 +116,10 @@ test('a later date reopens a closed chapter; closing early does not', async () =
   await changeDate(w.deps, { ...where, closesAt: new Date(2027, 0, 1) });
   assert.deepEqual(w.writes, [['closing', false], ['closing', false], ['closing', true]]);
 });
-test('a file that would not survive removal is never saved', async () => {
-  const w = world(); await putOut(w.deps, input()); w.later(after); w.commits.length = 0;
+test('a file that would not survive removal is never handed over', async () => {
+  const w = world(); await putOut(w.deps, input()); w.later(after);
   w.sources.set('my-book/ch-01', '# One\n\nWords.⟦9⟧\n');
-  await assert.rejects(takeBack(w.deps, where), /nothing was saved/);
-  assert.equal(w.commits.length, 0);
+  await assert.rejects(takeBack(w.deps, where), /nothing was downloaded/);
   assert.equal(w.chapters.get('my-book/ch-01').takenBack, false);
 });
 test("a chapter that has only just closed is sealed by the server's clock before reading", async () => {
@@ -195,18 +176,16 @@ test('a renamed book is put out under its new title and stays the same book', as
   const w = await renamed();
   assert.deepEqual(await putOut(w.deps, nextRound({ bookTitle: 'New Name', source: `${source}Revised.\n` })), { status: 'done', round: 2 });
   assert.deepEqual([...w.books], [['my-book', 'New Name']]);
-  assert.deepEqual([...w.saved.keys()], ['my-book/chapter-01.md']);
-  assert.equal(w.commits.at(-1), 'New Name, chapter 1: round 2 put out');
+  assert.deepEqual([...w.chapters.keys()], ['my-book/ch-01']);
 });
 test('comments left behind still block a renamed book', async () => {
   const w = await renamed(); w.addComment();
   assert.equal((await putOut(w.deps, nextRound({ bookTitle: 'New Name' }))).reason, 'not-taken-back');
 });
 test('an old title cannot take a renamed book back to its old name', async () => {
-  const w = await renamed(); w.writes.length = 0; w.commits.length = 0;
+  const w = await renamed(); w.writes.length = 0;
   assert.deepEqual(await putOut(w.deps, nextRound()), { status: 'refused', reason: 'name-in-use' });
   assert.deepEqual(w.writes, []);
-  assert.deepEqual(w.commits, []);
   assert.deepEqual([...w.books], [['my-book', 'New Name']]);
 });
 test('renaming needs a title that no other book has', async () => {
@@ -222,12 +201,11 @@ test('renaming needs a title that no other book has', async () => {
 });
 
 test('a drawing can be added to and removed from an open or a closed chapter', async () => {
-  const w = world(); await putOut(w.deps, input()); w.writes.length = 0; w.commits.length = 0;
+  const w = world(); await putOut(w.deps, input()); w.writes.length = 0;
   await addDrawing(w.deps, { ...where, drawing: { image: 'one' } });
   w.later(after);
   await removeDrawing(w.deps, where);
   assert.deepEqual(w.writes, [['drawing', 'my-book/ch-01', 'one'], ['no drawing', 'my-book/ch-01']]);
-  assert.deepEqual(w.commits, []);
   assert.equal(w.chapters.get('my-book/ch-01').round, 1);
 });
 test('no drawing goes to a chapter that is missing or withdrawn', async () => {
@@ -282,5 +260,5 @@ test('a new book takes its series; later chapters never change it', async () => 
 test('a new book in a series needs a number, checked before anything is saved', async () => {
   const w = world();
   assert.deepEqual(await putOut(w.deps, input({ shelf: { seriesId: 's1', place: 0 } })), { status: 'refused', reason: 'no-place' });
-  assert.deepEqual([w.writes, w.commits], [[], []]);
+  assert.deepEqual(w.writes, []);
 });
