@@ -1,5 +1,5 @@
 // Pete's page: put chapters out, take them back, clean files, manage editors' links.
-import { startFirebase, isLocal } from './firebase.js';
+import { startFirebase } from './firebase.js';
 import { createStore } from './store.js';
 import { putOut, takeBack, changeDate, withdrawChapter, removeChapter, renameBook, addDrawing, removeDrawing, saveSeries, removeSeries, placeBook } from './lib/flows.js';
 import { offerFiles, shownName, markdownFiles } from './lib/chapter-file.js';
@@ -511,7 +511,7 @@ async function showManager(user) {
     chapterBox.replaceChildren(
       h('h2', {}, 'Chapters'),
       h('p', { class: 'quiet' }, 'A clean copy is only a download without comments. Earlier rounds, with their comments, are under Rounds…'),
-      h('p', {}, h('a', { href: isLocal() ? 'author.html' : '/author/' }, 'Correct a closed chapter')),
+      h('p', {}, h('a', { href: 'author.html' }, 'Correct a closed chapter')),
       ...(books.length ? shown : [h('p', { class: 'quiet' }, 'Nothing has been put out yet.')]),
     );
   }
