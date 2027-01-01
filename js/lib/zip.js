@@ -37,7 +37,7 @@ export function makeZip(files, now = new Date()) {
   let offset = 0;
   for (const file of uniqueNames(files)) {
     const name = encoder.encode(file.name);
-    const data = encoder.encode(file.text);
+    const data = file.data ?? encoder.encode(file.text);
     // Flag 0x0800: names are UTF-8.
     const common = [[20, 2], [0x0800, 2], [0, 2], [time, 2], [date, 2], [crc32(data), 4], [data.length, 4], [data.length, 4], [name.length, 2], [0, 2]];
     parts.push(record(30, [[0x04034b50, 4], ...common]), name, data);

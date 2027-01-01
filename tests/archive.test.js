@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { listRounds, roundFiles, cleanBook, everything, NOT_KEPT } from '../js/lib/archive.js';
+import { listRounds, roundFiles, cleanBook, epubChapters, everything, NOT_KEPT } from '../js/lib/archive.js';
 import { stripComments } from '../js/lib/comment-file.js';
 
 const text = '# One\n\nSome words here.\n';
@@ -104,4 +104,13 @@ test('a chapter put out while its rounds are being read is read again', async ()
     return read(...where);
   };
   assert.deepEqual((await listRounds({ store }, { bookId: 'b', chId: 'ch-01' })).map(r => [r.round, r.text]), [[2, 'new'], [1, text]]);
+});
+test('an EPUB takes each chapter out, in number order, with its drawing', async () => {
+  const drawing = { image: 'data:image/png;base64,AA==' };
+  const store = shop([{ id: 'b', title: 'My Book', chapters: [two({ title: 'Two' }), one({ title: 'One', edits: { 1: 'x' } }), { ...two(), id: 'ch-03', number: 3, withdrawn: true }] }]);
+  store.getDrawing = async (bookId, chId) => { if (chId === 'ch-02') throw new Error('offline'); return drawing; };
+  assert.deepEqual(await epubChapters({ store }, { bookId: 'b' }), [
+    { number: 1, title: 'One', source: text, pending: 1, drawing },
+    { number: 2, title: 'Two', source: '# Two\n', pending: 0, drawing: null },
+  ]);
 });

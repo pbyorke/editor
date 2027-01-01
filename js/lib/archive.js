@@ -46,6 +46,19 @@ export async function cleanBook({ store }, { bookId }) {
   }));
 }
 
+/** The chapters a book is made of, in number order. A drawing that cannot be read is left out. */
+export async function epubChapters({ store }, { bookId }) {
+  const chapters = await store.listChapters(bookId, { fresh: true });
+  const found = await Promise.all(chapters.map(async ({ id }) => {
+    const { round, number, title } = await store.getChapter(bookId, id);
+    const [source, draft, drawing] = await Promise.all([
+      store.getSource(bookId, id), store.getDraft(bookId, id, round), store.getDrawing(bookId, id).catch(() => null),
+    ]);
+    return { number, title, source, pending: Object.keys(draft.edits).length, drawing };
+  }));
+  return found.sort((a, b) => a.number - b.number);
+}
+
 const folderFor = ({ id, title }) => title.replace(/[/\\:*?"<>|]/g, '-').replace(/^\.+/, '') || id;
 
 /** Every round of every chapter, withdrawn ones too. One failure fails it all: a partial copy could pass for a whole one. */

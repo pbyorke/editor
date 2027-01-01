@@ -21,6 +21,7 @@ import { renderComments } from './ui/comments-view.js';
 import { download, readText } from './ui/download.js';
 import { readDrawing, drawingImage } from './ui/drawing-view.js';
 import { drawingAlt } from './lib/drawing.js';
+import { epubPanel } from './ui/epub-panel.js';
 
 const KEY = 'editor.githubKey';
 const REASONS = {
@@ -464,6 +465,7 @@ async function showManager(user) {
           report(`Saved the series of ${book.title}.`);
         }), true),
         button('Cancel', () => { placing.hidden = true; shelf.draw(book.seriesId ?? ''); shelf.fill(); }));
+      const epub = epubPanel({ book, series: series.find(s => s.id === book.seriesId), deps, report, storage });
       const inside = h('div', {},
         h('p', { class: 'actions' },
           button('Rename book', () => { renaming.hidden = false; newTitle.select(); }),
@@ -474,8 +476,9 @@ async function showManager(user) {
             deliver(files, 'clean');
             const behind = files.filter(f => f.pending).map(f => f.name);
             if (behind.length) report(leftOut(behind).trim(), true);
-          }))),
-        renaming, placing, h('ul', { class: 'rows' }, rows),
+          })),
+          epub.button),
+        renaming, placing, epub.panel, h('ul', { class: 'rows' }, rows),
         selected.size > 1 ? h('p', {}, button('Take back the selected chapters', act(async () => {
           const files = [];
           for (const [tick, where] of selected) {

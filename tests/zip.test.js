@@ -21,3 +21,16 @@ test('another program reads back every file exactly', () => {
 test('two files with one name are both kept', () => {
   assert.deepEqual(uniqueNames([{ name: 'a.md' }, { name: 'a.md' }, { name: 'b' }, { name: 'a.md' }]).map(f => f.name), ['a.md', 'a (2).md', 'b', 'a (3).md']);
 });
+test('pictures are packed byte for byte', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'zip-'));
+  const path = join(dir, 'a.zip');
+  const data = Uint8Array.from({ length: 256 }, (_, i) => i);
+  writeFileSync(path, makeZip([{ name: 'images/p.jpg', data }]));
+  assert.match(execFileSync('unzip', ['-t', path], { encoding: 'utf8' }), /No errors/);
+  assert.deepEqual(new Uint8Array(execFileSync('unzip', ['-p', path, 'images/p.jpg'])), data);
+  rmSync(dir, { recursive: true });
+});
+test('an EPUB finds its mimetype at byte 30', () => {
+  const zip = makeZip([{ name: 'mimetype', text: 'application/epub+zip' }]);
+  assert.equal(new TextDecoder().decode(zip.slice(30, 58)), 'mimetypeapplication/epub+zip');
+});
