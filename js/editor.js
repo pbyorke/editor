@@ -8,6 +8,7 @@ import { formatClosing, isOpen } from './lib/dates.js';
 import { buildThreads, threadsBy, threadWith } from './lib/threads.js';
 import { draftKey, saveDraft, loadDraft, clearDraft } from './lib/drafts.js';
 import { insertMark } from './lib/insert.js';
+import { hasSelectionIn, textKey } from './lib/reading.js';
 import { loadClosedBooks, setBookClosed, loadClosedSeries, setSeriesClosed } from './lib/closed.js';
 import { groupBooks, booksToSearch, seriesOrNone } from './lib/series.js';
 import { neighbors, arrowStep, chapterLabel, splitLabel } from './lib/navigation.js';
@@ -194,6 +195,7 @@ function showChapter(bookId, chId) {
   let stopComments = () => {}, watchedRound = null;
   let reveal = null; // a comment just saved, still to be brought into view
   let art = null, figure = null; // the chapter's drawing, and its place in the page
+  let drawnText = null; // what the text showed when it was last drawn
 
   const status = h('span', { class: 'quiet' });
   // A match from Find: marked in the text until the next tap there or the next search.
@@ -303,6 +305,8 @@ function showChapter(bookId, chId) {
 
   text.addEventListener('click', event => {
     if (event.target.closest('figure')) return;
+    // Letting go after dragging across words also clicks. It must not redraw the text.
+    if (hasSelectionIn(getSelection(), text)) return;
     if (found) {
       found = null;
       draw();
@@ -370,20 +374,28 @@ function showChapter(bookId, chId) {
       const image = drawingImage(art, drawingAlt(chapter.number));
       if (image) figure = h('figure', { class: 'drawing' }, image);
     }
-    renderChapter(text, chapter.text, threads, {
-      drawing: figure,
+    const view = {
       found,
       pending: composer.hidden ? pending : draft?.parent === null ? draft.position : null,
       active,
-      onMark: number => {
-        active = number;
-        // A mark whose comment is filtered out brings the whole list back.
-        if (mineOnly && !threadsBy(threads, me.editorId).some(t => t.number === number)) mineOnly = false;
-        side.classList.add('shown');
-        draw();
-        document.getElementById(`thread-${number}`)?.scrollIntoView({ block: 'nearest' });
-      },
-    });
+    };
+    // Drawing the text again drops any highlight in it, so it is left alone while nothing in it has changed.
+    const key = textKey({ text: chapter.text, threads, drawing: figure !== null, ...view });
+    if (key !== drawnText) {
+      drawnText = key;
+      renderChapter(text, chapter.text, threads, {
+        ...view,
+        drawing: figure,
+        onMark: number => {
+          active = number;
+          // A mark whose comment is filtered out brings the whole list back.
+          if (mineOnly && !threadsBy(buildThreads(comments), me.editorId).some(t => t.number === number)) mineOnly = false;
+          side.classList.add('shown');
+          draw();
+          document.getElementById(`thread-${number}`)?.scrollIntoView({ block: 'nearest' });
+        },
+      });
+    }
     text.classList.toggle('commentable', open);
     hint.hidden = !open;
     label.textContent = chapterLabel(chapter);
