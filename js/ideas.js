@@ -1,7 +1,8 @@
 // The idea box: managers jot ideas for a series, a book or the app, and tick them off.
 import { startFirebase } from './firebase.js';
 import { createStore } from './store.js';
-import { APP, splitPasted, headingLabel, findHeading, groupIdeas } from './lib/ideas.js';
+import { APP, splitPasted, leftOut, headingLabel, findHeading, groupIdeas } from './lib/ideas.js';
+import { writeThenReload, oneAtATime, addName } from './lib/idea-box.js';
 import { newCode } from './lib/links.js';
 import { formatStamp } from './lib/dates.js';
 import { safeStorage } from './lib/safe-storage.js';
@@ -122,7 +123,7 @@ async function showBox(by) {
     const series = h('input', { maxLength: 200, value: heading?.series ?? '', 'aria-label': 'Series name', placeholder: 'Series name', autocapitalize: 'words' });
     const book = h('input', { maxLength: 200, value: heading?.book ?? '', 'aria-label': 'Book name', placeholder: 'Book name (empty for the series as a whole)', autocapitalize: 'words' });
     namer.replaceChildren(series, book, h('div', { class: 'actions' },
-      button('Keep name', () => keepName(series.value.trim(), book.value.trim()), true),
+      button('Keep name', oneAtATime(() => keepName(series.value.trim(), book.value.trim())), true),
       button('Cancel', () => { namer.hidden = true; drawSelect(); draw(); }),
       heading ? button('Remove', () => removeName(heading)) : null,
     ));
@@ -136,16 +137,16 @@ async function showBox(by) {
     const found = findHeading(headings, series, book);
     if (naming && found && found.id !== naming) return void (note.textContent = 'That name is already in the list.');
     await change(async () => {
-      let id = naming ?? found?.id;
-      if (naming) await store.renameIdeaHeading(naming, { series, book });
-      else id ??= await store.addIdeaHeading({ series, book });
+      let id = naming;
+      if (id) await store.renameIdeaHeading(id, { series, book });
+      else id = await addName(store, series, book);
       storage.set(CHOSEN, id);
       namer.hidden = true;
     });
   }
 
   async function removeName(heading) {
-    if (ideas.some(i => i.heading === heading.id)) return void (note.textContent = 'Move or delete its ideas first. Done ones count too.');
+    if (ideas.some(i => i.heading === heading.id)) return void (note.textContent = 'Delete its ideas first. Done ones count too.');
     if (!confirm(`Remove the name ${headingLabel(heading)}?`)) return;
     await change(async () => {
       await store.removeIdeaHeading(heading.id);
@@ -153,16 +154,14 @@ async function showBox(by) {
     });
   }
 
+  const reload = async () => { [headings, ideas] = await load(); };
+
   /** Makes a change to the box, then shows the box as it now is. */
   async function change(action) {
     note.textContent = '';
-    try {
-      await action();
-      [headings, ideas] = await load();
-    } catch (error) {
-      console.error(error);
-      note.textContent = 'That did not work. Check your connection and try again.';
-    }
+    const outcome = await writeThenReload(action, reload);
+    if (outcome === 'failed') note.textContent = 'That did not work. Check your connection and try again.';
+    if (outcome === 'stale') note.textContent = 'Saved, but the list could not be refreshed. Reload the page.';
     drawSelect();
     draw();
   }
@@ -181,17 +180,22 @@ async function showBox(by) {
     saving = true;
     draw();
     const slow = setTimeout(() => { note.textContent = 'Still trying. Your text is kept.'; }, 8000);
-    try {
-      await Promise.all(parts.map((part, i) => store.addIdea(ids[i], { heading, text: part, by })));
-      storage.remove(TYPED);
-      field.value = '';
-      note.textContent = parts.length === 1 ? 'Added.' : `Added ${parts.length} ideas.`;
-      [headings, ideas] = await load();
-    } catch (error) {
-      console.error(error);
-      note.textContent = 'Could not save. Your text is kept.';
-    }
+    const skipped = leftOut(text);
+    const added = parts.length === 1 ? 'Added.' : `Added ${parts.length} ideas.`;
+    const outcome = await writeThenReload(
+      () => Promise.all(parts.map((part, i) => store.addIdea(ids[i], { heading, text: part, by }))),
+      reload,
+      console.error,
+      () => {
+        clearTimeout(slow);
+        storage.remove(TYPED);
+        field.value = '';
+        note.textContent = skipped ? `${added} ${skipped} ticked, empty or heading ${skipped === 1 ? 'line was' : 'lines were'} left out.` : added;
+      },
+    );
     clearTimeout(slow);
+    if (outcome === 'failed') note.textContent = 'Could not save. Your text is kept.';
+    if (outcome === 'stale') note.textContent += ' The list could not be refreshed. Reload the page.';
     saving = false;
     drawSelect();
     draw();
@@ -205,7 +209,8 @@ async function showBox(by) {
       what = [edit, h('div', { class: 'actions' },
         button('Save', () => {
           const text = edit.value.trim();
-          if (text) change(async () => { await store.editIdea(idea.id, text); editing = null; });
+          // Another Change box may have been opened while this one was saving.
+          if (text) change(async () => { await store.editIdea(idea.id, text); if (editing === idea.id) editing = null; });
         }, true),
         button('Cancel', () => { editing = null; draw(); }),
       )];
@@ -271,8 +276,7 @@ async function showBox(by) {
       ...(code ? [
         h('p', { class: 'key' }, code),
         h('div', {}, copy),
-        h('p', { class: 'quiet' }, 'This is the only time it is shown. After Copy, save it on the Mac with:'),
-        h('p', { class: 'key' }, 'pbpaste > ~/code-tools/editor/idea-key.txt'),
+        h('p', { class: 'quiet' }, 'This is the only time it is shown. Press Copy, then tell Ilo “the key is copied” without copying anything else.'),
       ] : []),
       h('div', { class: 'actions' }, button(has ? 'Make a new key' : 'Make Ilo’s key', run(make)), has ? button('Cancel the key', run(cancel)) : null),
     );

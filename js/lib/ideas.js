@@ -15,6 +15,15 @@ export function splitPasted(text) {
   return lines.map(line => BOX.exec(line)).filter(m => m && m[1] === ' ' && m[2].trim()).map(m => m[2].trim());
 }
 
+/** How many lines of a paste splitPasted does not add: headings, ticked and empty boxes. */
+export function leftOut(text) {
+  const lines = text.split('\n').filter(line => line.trim()).length;
+  const parts = splitPasted(text);
+  return parts.length === 1 && parts[0] === text.trim() ? 0 : lines - parts.length;
+}
+
+export const looksLikeKey = code => /^[A-Za-z0-9_-]{22}$/.test(code);
+
 export const headingLabel = ({ series, book }) => (book ? `${series} · ${book}` : series);
 
 const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
