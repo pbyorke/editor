@@ -113,6 +113,7 @@ async function showBox(by) {
   const doneLink = link('Show done', () => { showDone = !showDone; draw(); });
 
   main.replaceChildren(h('div', { class: 'ideas stack' },
+    h('div', {}, h('a', { href: 'manager.html' }, '‹ Manager')),
     h('div', { class: 'panel stack' }, h('label', {}, 'Series', seriesSelect), h('label', {}, 'Book', bookSelect), h('div', {}, renameLink), namer, field, note,
       h('div', { class: 'actions between' }, addButton, appButton)),
     list,
