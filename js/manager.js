@@ -115,7 +115,7 @@ async function showManager(user) {
   const backupBox = h('section');
   const cleanBox = h('section');
   const editorBox = h('section');
-  main.replaceChildren(log, putBox, seriesBox, chapterBox, backupBox, cleanBox, editorBox);
+  main.replaceChildren(log, h('p', {}, h('a', { href: 'ideas.html' }, 'Idea box')), putBox, seriesBox, chapterBox, backupBox, cleanBox, editorBox);
 
   // As last fetched, for the choices of series.
   let series = [], books = [];

@@ -156,3 +156,12 @@ input.date { width: auto; }
 @media (max-width: 760px) { .change { grid-template-columns: 1fr; } }
 .sending, .copying { margin-bottom: 10px; }
 .waiting { max-width: 720px; }
+/* Idea box */
+.ideas { max-width: 720px; }
+.ideas textarea { resize: vertical; }
+.ideas .between { justify-content: space-between; }
+ul.rows li.idea { display: flex; flex-wrap: nowrap; align-items: flex-start; justify-content: flex-start; }
+.idea input[type="checkbox"] { flex: none; width: 22px; height: 22px; margin-top: 2px; }
+.idea .what { flex: 1; min-width: 0; display: grid; gap: 6px; }
+.idea.done-idea .body { color: #6d6d6d; text-decoration: line-through; }
+.key { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
