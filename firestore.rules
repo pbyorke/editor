@@ -24,6 +24,58 @@ service cloud.firestore {
       allow delete: if isManager() && resource.data.cancelled == true;
     }
 
+    // The idea box: managers' own notes. Ilo's key reads it and ticks ideas off, and nothing else.
+    function isKeyReader() {
+      return signedIn() && exists(readerPath())
+        && get(/databases/$(database)/documents/ideaKeys/$(get(readerPath()).data.code)).data.cancelled == false;
+    }
+    function readerPath() { return /databases/$(database)/documents/ideaReaders/$(request.auth.uid); }
+    function text(value, least, most) { return value is string && value.size() >= least && value.size() <= most; }
+
+    match /ideaKeys/{code} {
+      // A key's code is too long to guess.
+      allow get: if signedIn();
+      allow list, create, update: if isManager();
+    }
+
+    match /ideaReaders/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isManager());
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['code'])
+        && request.resource.data.code is string
+        && get(/databases/$(database)/documents/ideaKeys/$(request.resource.data.code)).data.cancelled == false;
+    }
+
+    match /ideaHeadings/{heading} {
+      function isHeading(h) {
+        return h.keys().hasOnly(['series', 'book', 'createdAt']) && h.keys().hasAll(['series', 'book', 'createdAt'])
+          && text(h.series, 1, 200) && text(h.book, 0, 200);
+      }
+      allow read: if isManager() || isKeyReader();
+      allow create: if isManager() && isHeading(request.resource.data) && request.resource.data.createdAt == request.time;
+      allow update: if isManager() && isHeading(request.resource.data) && request.resource.data.createdAt == resource.data.createdAt;
+      // The app removes a name only once no idea is under it.
+      allow delete: if isManager();
+    }
+
+    match /ideas/{idea} {
+      function isNewIdea(i) {
+        let fields = ['heading', 'text', 'by', 'created', 'done'];
+        return i.keys().hasOnly(fields) && i.keys().hasAll(fields)
+          && text(i.text, 1, 2000) && text(i.by, 1, 200)
+          && i.done == false && i.created == request.time
+          && (i.heading == 'app' || exists(/databases/$(database)/documents/ideaHeadings/$(i.heading)));
+      }
+      function changes() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+      allow read: if isManager() || isKeyReader();
+      allow create: if isManager() && isNewIdea(request.resource.data);
+      allow update: if (isManager() && changes().hasOnly(['text', 'done'])
+          && text(request.resource.data.text, 1, 2000) && request.resource.data.done is bool)
+        || (isKeyReader() && changes().hasOnly(['done']) && request.resource.data.done == true);
+      allow delete: if isManager();
+    }
+
     match /members/{uid} {
       allow get: if signedIn() && (request.auth.uid == uid || isManager());
       allow list: if isManager();

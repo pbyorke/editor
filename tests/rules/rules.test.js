@@ -9,6 +9,7 @@ const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@fir
 const { doc, collection, query, where, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp } = require('firebase/firestore');
 
 let env;
+const [keyK, keyZ] = ['K', 'Z'].map(c => c.repeat(22)); // Ilo's key, live and cancelled
 const [codeA, codeB, codeX] = ['A', 'B', 'X'].map(c => c.repeat(22));
 const day = 86400000;
 const open = 'books/b/chapters/ch-01', closed = 'books/b/chapters/ch-02', gone = 'books/b/chapters/ch-03';
@@ -38,6 +39,12 @@ beforeEach(async () => {
     await put('members/ann', member(codeA, 'ea', 'Ann'));
     await put('members/bo', member(codeB, 'eb', 'Bo'));
     await put('members/cy', member(codeX, 'ex', 'Cy'));
+    await put(`ideaKeys/${keyK}`, { createdAt: new Date(), cancelled: false });
+    await put(`ideaKeys/${keyZ}`, { createdAt: new Date(), cancelled: true });
+    await put('ideaReaders/ilo', { code: keyK });
+    await put('ideaReaders/old', { code: keyZ });
+    await put('ideaHeadings/h1', { series: 'S', book: '', createdAt: new Date() });
+    await put('ideas/i1', { heading: 'h1', text: 'An idea', by: 'Pat', created: new Date(), done: false });
     await put('books/b', { title: 'Book' });
     await put('series/s', { title: 'S', author: '', order: 1 });
     await put(open, { round: 2, closesAt: new Date(Date.now() + day), withdrawn: false, text: 'x' });
@@ -226,4 +233,79 @@ test('a mistyped list of managers does not lock the first one out', async () => 
 test('no manager can change the list of managers from the app', async () => {
   await setManagers({ uid: 'mgr', uids: ['mgr2'] });
   for (const uid of ['mgr', 'mgr2']) await assertFails(write(as(uid), 'config/manager', { uid, uids: [] }));
+});
+
+const ilo = () => as('ilo'), old = () => as('old');
+const idea = (over = {}) => ({ heading: 'h1', text: 'Another', by: 'Pat', created: serverTimestamp(), done: false, ...over });
+const heading = (over = {}) => ({ series: 'S', book: 'B', createdAt: serverTimestamp(), ...over });
+const list = (db, path) => getDocs(collection(db, path));
+
+test('reviewers and strangers get nothing of the idea box', async () => {
+  for (const db of [ann(), stranger(), nobody()]) {
+    await assertFails(read(db, 'ideas/i1'));
+    await assertFails(read(db, 'ideaHeadings/h1'));
+    await assertFails(list(db, 'ideas'));
+    await assertFails(write(db, 'ideas/new', idea()));
+    await assertFails(list(db, 'ideaKeys'));
+  }
+});
+
+test('a manager does everything with ideas and their headings', async () => {
+  const db = manager();
+  await assertSucceeds(write(db, 'ideaHeadings/h2', heading()));
+  await assertSucceeds(write(db, 'ideas/new', idea({ heading: 'h2' })));
+  await assertSucceeds(write(db, 'ideas/app', idea({ heading: 'app' })));
+  await assertSucceeds(change(db, 'ideas/new', { text: 'Changed' }));
+  await assertSucceeds(change(db, 'ideas/new', { done: true }));
+  await assertSucceeds(change(db, 'ideas/new', { done: false }));
+  await assertSucceeds(change(db, 'ideaHeadings/h2', { book: 'Renamed' }));
+  await assertSucceeds(deleteDoc(doc(db, 'ideas/new')));
+  await assertSucceeds(deleteDoc(doc(db, 'ideaHeadings/h2')));
+  await assertSucceeds(list(db, 'ideaKeys'));
+  await assertSucceeds(write(db, `ideaKeys/${'N'.repeat(22)}`, { createdAt: serverTimestamp(), cancelled: false }));
+  await assertSucceeds(change(db, `ideaKeys/${keyK}`, { cancelled: true }));
+});
+
+test('an idea or heading that is empty, too long, lost or misshapen is refused', async () => {
+  const db = manager();
+  for (const bad of [{ text: '' }, { text: 'x'.repeat(2001) }, { heading: 'nowhere' }, { extra: 1 }, { done: true }, { created: new Date(0) }]) {
+    await assertFails(write(db, 'ideas/bad', idea(bad)));
+  }
+  await assertFails(change(db, 'ideas/i1', { text: '' }));
+  await assertFails(change(db, 'ideas/i1', { by: 'Someone else' }));
+  await assertFails(write(db, 'ideaHeadings/bad', heading({ series: '' })));
+  await assertFails(write(db, 'ideaHeadings/bad', heading({ book: 'x'.repeat(201) })));
+  await assertFails(change(db, 'ideaHeadings/h1', { series: '' }));
+});
+
+test('the key reads the box and ticks an idea', async () => {
+  await assertSucceeds(list(ilo(), 'ideas'));
+  await assertSucceeds(list(ilo(), 'ideaHeadings'));
+  await assertSucceeds(change(ilo(), 'ideas/i1', { done: true }));
+});
+
+test('the key can do nothing else', async () => {
+  const db = ilo();
+  await assertFails(change(db, 'ideas/i1', { text: 'Mine now' }));
+  await assertFails(change(db, 'ideas/i1', { text: 'Mine now', done: true }));
+  await assertSucceeds(change(db, 'ideas/i1', { done: true }));
+  await assertFails(change(db, 'ideas/i1', { done: false }));
+  await assertFails(deleteDoc(doc(db, 'ideas/i1')));
+  await assertFails(write(db, 'ideas/new', idea()));
+  await assertFails(write(db, 'ideaHeadings/h2', heading()));
+  await assertFails(change(db, 'ideaHeadings/h1', { book: 'x' }));
+  await assertFails(deleteDoc(doc(db, 'ideaHeadings/h1')));
+  for (const path of ['ideaKeys', 'ideaReaders', 'invites', 'members']) await assertFails(list(db, path));
+  for (const path of ['books/b', open, `${open}/private/source`, `${open}/comments/by-ann`]) await assertFails(read(db, path));
+  await assertFails(write(db, 'members/ilo', member(keyK, 'e', 'Ilo')));
+});
+
+test('a cancelled or unknown key opens nothing', async () => {
+  await assertFails(list(old(), 'ideas'));
+  await assertFails(change(old(), 'ideas/i1', { done: true }));
+  await assertFails(write(stranger(), 'ideaReaders/stranger', { code: keyZ }));
+  await assertFails(write(stranger(), 'ideaReaders/stranger', { code: 'Q'.repeat(22) }));
+  await assertFails(write(stranger(), 'ideaReaders/someone-else', { code: keyK }));
+  await assertSucceeds(write(stranger(), 'ideaReaders/stranger', { code: keyK }));
+  await assertSucceeds(list(stranger(), 'ideas'));
 });
