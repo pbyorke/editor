@@ -6,6 +6,8 @@ import { writeThenReload, oneAtATime, addName } from './lib/idea-box.js';
 import { newCode } from './lib/links.js';
 import { formatStamp } from './lib/dates.js';
 import { safeStorage } from './lib/safe-storage.js';
+import { foldMemory } from './lib/folds.js';
+import { folding } from './ui/folding.js';
 import { pageBusy } from './ui/busy-view.js';
 import { h } from './ui/dom.js';
 
@@ -16,6 +18,7 @@ const main = document.getElementById('main');
 const who = document.getElementById('who');
 const storage = safeStorage();
 const busy = pageBusy();
+const closedSections = foldMemory(storage, 'editor.ideas.closed');
 let store, auth, authFns;
 
 const button = (label, action, fill = false) => h('button', { type: 'button', class: fill ? 'button fill' : 'button', onclick: action }, label);
@@ -189,6 +192,7 @@ async function showBox(by) {
       () => {
         clearTimeout(slow);
         storage.remove(TYPED);
+        closedSections.set(heading, false); // so that what was added is in sight
         field.value = '';
         note.textContent = skipped ? `${added} ${skipped} ticked, empty or heading ${skipped === 1 ? 'line was' : 'lines were'} left out.` : added;
       },
@@ -239,13 +243,16 @@ async function showBox(by) {
     // An open Change box keeps what is typed in it: the list is not redrawn under it.
     if (!(editing && list.querySelector(`[data-editing="${editing}"]`))) {
       const groups = groupIdeas(headings, ideas, { showDone });
-      list.replaceChildren(...(groups.length ? groups.map(g => h('section', {},
-        h('h2', {}, g.label),
+      list.replaceChildren(...(groups.length ? groups.map(g => folding(
         h('ul', { class: 'rows' }, g.ideas.map(idea => {
           const li = row(idea);
           if (idea.id === editing) li.dataset.editing = idea.id;
           return li;
         })),
+        {
+          level: 'h2', name: [g.label], count: ` · ${g.ideas.length} ${g.ideas.length === 1 ? 'idea' : 'ideas'}`,
+          closed: closedSections.load().has(g.id), remember: closed => closedSections.set(g.id, closed),
+        },
       )) : [h('p', { class: 'quiet' }, ideas.length ? 'Every idea is done.' : 'No ideas yet.')]));
     }
     doneLink.textContent = showDone ? 'Hide done' : 'Show done';
