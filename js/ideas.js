@@ -1,7 +1,7 @@
 // The idea box: managers jot ideas for a series, a book or the app, and tick them off.
 import { startFirebase } from './firebase.js';
 import { createStore } from './store.js';
-import { APP, splitPasted, leftOut, headingLabel, findHeading, groupIdeas } from './lib/ideas.js';
+import { APP, splitPasted, leftOut, headingLabel, findHeading, groupIdeas, seriesChoices, bookChoices } from './lib/ideas.js';
 import { writeThenReload, oneAtATime, addName } from './lib/idea-box.js';
 import { newCode } from './lib/links.js';
 import { formatStamp } from './lib/dates.js';
@@ -12,7 +12,7 @@ import { pageBusy } from './ui/busy-view.js';
 import { h } from './ui/dom.js';
 
 const TYPED = 'editor.ideas.typed', CHOSEN = 'editor.ideas.heading';
-const NEW = '+'; // the drop-down's "New series or book…"
+const NEW = '+'; // a drop-down's "New series…" or "New book…"
 
 const main = document.getElementById('main');
 const who = document.getElementById('who');
@@ -74,65 +74,107 @@ function kept() {
   try { return JSON.parse(storage.get(TYPED)) ?? {}; } catch { return {}; }
 }
 
+/** The series and book last chosen on this device. */
+function chosenBefore() {
+  try {
+    const { series = '', book = '' } = JSON.parse(storage.get(CHOSEN)) ?? {};
+    return { series, book };
+  } catch {
+    return { series: '', book: '' };
+  }
+}
+
 async function showBox(by) {
   let [headings, ideas] = await load();
+  // The desk's own series and books fill the drop-downs; without them the box still works.
+  let desk = { series: [], books: [] };
+  try {
+    const [series, books] = await Promise.all([store.listSeries(), store.listBooks()]);
+    desk = { series, books };
+  } catch (error) {
+    console.error(error);
+  }
   let showDone = false, editing = null, naming = null, saving = false;
+  let where = chosenBefore(); // { series, book }; book '' is the series as a whole
 
-  const select = h('select', { 'aria-label': 'Series or book', onchange: () => choose(select.value) });
+  const seriesSelect = h('select', { onchange: () => (seriesSelect.value === NEW ? openAdder(false) : choose(seriesSelect.value, '')) });
+  const bookSelect = h('select', { onchange: () => (bookSelect.value === NEW ? openAdder(true) : choose(where.series, bookSelect.value)) });
   const namer = h('div', { class: 'stack', hidden: true });
   const field = h('textarea', {
     rows: 4, 'aria-label': 'Your idea', placeholder: 'Type your idea…', autocapitalize: 'none', value: kept().text ?? '',
     oninput: () => storage.set(TYPED, JSON.stringify({ text: field.value })),
   });
   const note = h('p', { class: 'warning', role: 'status' });
-  const addButton = button('Add book idea', () => save(chosen()), true);
+  const addButton = button('Add book idea', () => save(where), true);
   const appButton = button('Suggest for app', () => save(APP));
-  const renameLink = link('Rename or remove this name', () => openNamer(headings.find(x => x.id === chosen())));
+  const renameLink = link('Rename or remove this name', () => openRenamer(current()));
   const list = h('div');
   const keyBox = h('div', { class: 'panel stack' });
   const doneLink = link('Show done', () => { showDone = !showDone; draw(); });
 
   main.replaceChildren(h('div', { class: 'ideas stack' },
-    h('div', { class: 'panel stack' }, select, h('div', {}, renameLink), namer, field, note,
+    h('div', { class: 'panel stack' }, h('label', {}, 'Series', seriesSelect), h('label', {}, 'Book', bookSelect), h('div', {}, renameLink), namer, field, note,
       h('div', { class: 'actions between' }, addButton, appButton)),
     list,
     h('div', {}, doneLink),
     keyBox,
   ));
 
-  const chosen = () => (select.value === NEW ? '' : select.value);
+  /** The box's own heading for what is chosen, if it has one yet. */
+  const current = () => (where.series ? findHeading(headings, where.series, where.book) : null);
 
-  function drawSelect() {
-    const wanted = storage.get(CHOSEN);
-    const sorted = [...headings].sort((a, b) => headingLabel(a).localeCompare(headingLabel(b)));
-    select.replaceChildren(
-      h('option', { value: '' }, 'Choose a series or book…'),
-      ...sorted.map(x => h('option', { value: x.id }, headingLabel(x))),
-      h('option', { value: NEW }, 'New series or book…'),
-    );
-    select.value = headings.some(x => x.id === wanted) ? wanted : '';
+  function drawSelects() {
+    const named = (list, name) => list.find(x => x.toLowerCase() === name.toLowerCase()) ?? '';
+    const options = names => names.map(x => h('option', { value: x }, x));
+    const series = seriesChoices(desk, headings);
+    seriesSelect.replaceChildren(h('option', { value: '' }, 'Choose a series…'), ...options(series), h('option', { value: NEW }, 'New series…'));
+    seriesSelect.value = named(series, where.series);
+    const books = where.series ? bookChoices(desk, headings, where.series) : [];
+    bookSelect.replaceChildren(h('option', { value: '' }, '(the series as a whole)'), ...options(books), h('option', { value: NEW }, 'New book…'));
+    bookSelect.value = named(books, where.book);
+    bookSelect.disabled = !where.series;
+    where = { series: seriesSelect.value, book: bookSelect.value };
   }
 
-  function choose(value) {
-    if (value === NEW) return openNamer(null);
-    storage.set(CHOSEN, value);
+  function choose(series, book) {
+    where = { series, book };
+    storage.set(CHOSEN, JSON.stringify(where));
     namer.hidden = true;
+    note.textContent = '';
+    drawSelects();
     draw();
   }
 
-  /** The two name fields: for a new heading, or to rename or remove one. */
-  function openNamer(heading) {
-    naming = heading?.id ?? null;
-    const series = h('input', { maxLength: 200, value: heading?.series ?? '', 'aria-label': 'Series name', placeholder: 'Series name', autocapitalize: 'words' });
-    const book = h('input', { maxLength: 200, value: heading?.book ?? '', 'aria-label': 'Book name', placeholder: 'Book name (empty for the series as a whole)', autocapitalize: 'words' });
-    namer.replaceChildren(series, book, h('div', { class: 'actions' },
-      button('Keep name', oneAtATime(() => keepName(series.value.trim(), book.value.trim())), true),
-      button('Cancel', () => { namer.hidden = true; drawSelect(); draw(); }),
-      heading ? button('Remove', () => removeName(heading)) : null,
+  function showNamer(fields, keep, ...more) {
+    namer.replaceChildren(...fields, h('div', { class: 'actions' },
+      button('Keep name', oneAtATime(keep), true),
+      button('Cancel', () => { namer.hidden = true; drawSelects(); draw(); }),
+      ...more,
     ));
     namer.hidden = false;
     note.textContent = '';
-    series.focus();
+    fields[0].focus();
+  }
+
+  const nameField = (label, value = '') => h('input', { maxLength: 200, value, 'aria-label': label, placeholder: label, autocapitalize: 'words' });
+
+  /** One field, for a series or a book that is not listed yet. */
+  function openAdder(isBook) {
+    const input = nameField(isBook ? 'Book name' : 'Series name');
+    naming = null;
+    showNamer([input], () => {
+      const name = input.value.trim();
+      if (!name) return void (note.textContent = 'A name is needed.');
+      return keepName(isBook ? where.series : name, isBook ? name : '');
+    });
+  }
+
+  /** Both fields, to rename or remove a name the box holds. */
+  function openRenamer(heading) {
+    naming = heading.id;
+    const series = nameField('Series name', heading.series);
+    const book = nameField('Book name (empty for the series as a whole)', heading.book);
+    showNamer([series, book], () => keepName(series.value.trim(), book.value.trim()), button('Remove', () => removeName(heading)));
   }
 
   async function keepName(series, book) {
@@ -140,10 +182,10 @@ async function showBox(by) {
     const found = findHeading(headings, series, book);
     if (naming && found && found.id !== naming) return void (note.textContent = 'That name is already in the list.');
     await change(async () => {
-      let id = naming;
-      if (id) await store.renameIdeaHeading(id, { series, book });
-      else id = await addName(store, series, book);
-      storage.set(CHOSEN, id);
+      if (naming) await store.renameIdeaHeading(naming, { series, book });
+      else await addName(store, series, book);
+      where = { series, book };
+      storage.set(CHOSEN, JSON.stringify(where));
       namer.hidden = true;
     });
   }
@@ -165,11 +207,12 @@ async function showBox(by) {
     const outcome = await writeThenReload(action, reload);
     if (outcome === 'failed') note.textContent = 'That did not work. Check your connection and try again.';
     if (outcome === 'stale') note.textContent = 'Saved, but the list could not be refreshed. Reload the page.';
-    drawSelect();
+    drawSelects();
     draw();
   }
 
-  async function save(heading) {
+  /** target: APP, or the { series, book } chosen. */
+  async function save(target) {
     if (saving) return;
     const text = field.value;
     const parts = splitPasted(text);
@@ -178,15 +221,21 @@ async function showBox(by) {
     if (parts.some(p => p.length > 2000)) return void (note.textContent = 'One idea can be 2000 characters at most. Your text is kept.');
     // Trying the same text again uses the same IDs, so an idea that did arrive is not added twice.
     const before = kept();
-    const ids = before.text === text && before.heading === heading ? before.ids : parts.map(() => store.newIdeaId());
-    storage.set(TYPED, JSON.stringify({ text, heading, ids }));
+    const key = JSON.stringify(target);
+    const ids = before.text === text && before.where === key ? before.ids : parts.map(() => store.newIdeaId());
+    storage.set(TYPED, JSON.stringify({ text, where: key, ids }));
+    let heading = APP;
     saving = true;
     draw();
     const slow = setTimeout(() => { note.textContent = 'Still trying. Your text is kept.'; }, 8000);
     const skipped = leftOut(text);
     const added = parts.length === 1 ? 'Added.' : `Added ${parts.length} ideas.`;
     const outcome = await writeThenReload(
-      () => Promise.all(parts.map((part, i) => store.addIdea(ids[i], { heading, text: part, by }))),
+      async () => {
+        // A series or book gets its heading in the box when its first idea is saved.
+        if (target !== APP) heading = await addName(store, target.series, target.book);
+        await Promise.all(parts.map((part, i) => store.addIdea(ids[i], { heading, text: part, by })));
+      },
       reload,
       console.error,
       () => {
@@ -201,7 +250,7 @@ async function showBox(by) {
     if (outcome === 'failed') note.textContent = 'Could not save. Your text is kept.';
     if (outcome === 'stale') note.textContent += ' The list could not be refreshed. Reload the page.';
     saving = false;
-    drawSelect();
+    drawSelects();
     draw();
   }
 
@@ -234,12 +283,11 @@ async function showBox(by) {
   }
 
   function draw() {
-    const heading = chosen();
     field.readOnly = saving;
-    addButton.disabled = saving || !heading;
-    addButton.title = heading ? '' : 'Choose or add a series or book first.';
+    addButton.disabled = saving || !where.series;
+    addButton.title = where.series ? '' : 'Choose a series first.';
     appButton.disabled = saving;
-    renameLink.hidden = !heading;
+    renameLink.hidden = !current();
     // An open Change box keeps what is typed in it: the list is not redrawn under it.
     if (!(editing && list.querySelector(`[data-editing="${editing}"]`))) {
       const groups = groupIdeas(headings, ideas, { showDone });
@@ -289,7 +337,7 @@ async function showBox(by) {
     );
   }
 
-  drawSelect();
+  drawSelects();
   draw();
   // Without this the box still works.
   await drawKey().catch(error => console.error(error));

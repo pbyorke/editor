@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { APP, splitPasted, headingLabel, findHeading, groupIdeas, ideasFile } from '../js/lib/ideas.js';
+import { APP, splitPasted, headingLabel, findHeading, groupIdeas, ideasFile, seriesChoices, bookChoices } from '../js/lib/ideas.js';
 
 const H = [{ id: 'b2', series: 'Alpha', book: 'Two' }, { id: 'a', series: 'Alpha', book: '' }, { id: 'b1', series: 'Alpha', book: 'One' }];
 const idea = (id, heading, over = {}) => ({ id, heading, text: id, by: 'Pat', created: new Date(2027, 0, 2, 9, 5), done: false, ...over });
@@ -42,4 +42,19 @@ test('an idea under a missing heading is not lost', () => {
 test('the file lists every idea, done ones too, with who and when', () => {
   const ideas = [idea('one', 'a'), idea('two\nmore', 'a', { done: true, created: new Date(2027, 0, 3, 9, 5) })];
   assert.equal(ideasFile(H, ideas), '## Alpha\n\n- [ ] one (Pat, 2027-01-02 09:05)\n- [x] two\n  more (Pat, 2027-01-03 09:05)\n');
+});
+
+const desk = {
+  series: [{ id: 's2', title: 'Beta', order: 2 }, { id: 's1', title: 'Alpha Voyages', order: 1 }],
+  books: [{ id: 'y', title: 'Second', seriesId: 's1', place: 2 }, { id: 'x', title: 'First', seriesId: 's1', place: 1 }, { id: 'z', title: 'Loose' }],
+};
+
+test('the series list holds the desk’s series in their order, then those only in the box, each once', () => {
+  const box = [{ series: 'Zed', book: '' }, { series: 'alpha  voyages', book: 'Third' }, { series: 'Gamma', book: 'One' }];
+  assert.deepEqual(seriesChoices(desk, box), ['Alpha Voyages', 'Beta', 'Gamma', 'Zed']);
+});
+test('the book list holds the series’ books from the desk and the box, each once', () => {
+  const box = [{ series: 'ALPHA VOYAGES', book: 'Third' }, { series: 'Alpha Voyages', book: 'first' }, { series: 'Alpha Voyages', book: '' }, { series: 'Beta', book: 'Other' }];
+  assert.deepEqual(bookChoices(desk, box, 'Alpha Voyages'), ['First', 'Second', 'Third']);
+  assert.deepEqual(bookChoices(desk, box, 'Gamma'), []);
 });

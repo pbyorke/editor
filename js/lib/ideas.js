@@ -26,7 +26,25 @@ export const looksLikeKey = code => /^[A-Za-z0-9_-]{22}$/.test(code);
 
 export const headingLabel = ({ series, book }) => (book ? `${series} · ${book}` : series);
 
-const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const plain = name => name.trim().replace(/\s+/g, ' ').toLowerCase();
+const same = (a, b) => plain(a) === plain(b);
+/** Names in the order given, each once; the first spelling wins. */
+const once = names => names.filter((name, i) => name && names.findIndex(other => same(other, name)) === i);
+
+/** What the Series drop-down offers. desk: { series, books } as the review desk holds them. */
+export const seriesChoices = (desk, headings) => once([
+  ...[...desk.series].sort((a, b) => a.order - b.order).map(s => s.title),
+  ...headings.map(h => h.series).sort((a, b) => a.localeCompare(b)),
+]);
+
+/** What the Book drop-down offers for one series. */
+export function bookChoices(desk, headings, series) {
+  const ids = new Set(desk.series.filter(s => same(s.title, series)).map(s => s.id));
+  return once([
+    ...desk.books.filter(b => ids.has(b.seriesId)).sort((a, b) => a.place - b.place || a.title.localeCompare(b.title)).map(b => b.title),
+    ...headings.filter(h => same(h.series, series)).map(h => h.book).sort((a, b) => a.localeCompare(b)),
+  ]);
+}
 export const findHeading = (headings, series, book) => headings.find(h => same(h.series, series) && same(h.book, book)) ?? null;
 
 /** What is listed: by series then book, then the app, then any idea whose heading is gone. */
