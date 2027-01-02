@@ -205,5 +205,52 @@ export function createStore(db, fs) {
     cancelInvite: code => fs.updateDoc(at('invites', code), { cancelled: true }),
     /** Refused by the rules unless the link is already cancelled. Comments are kept. */
     removeInvite: code => fs.deleteDoc(at('invites', code)),
+
+    // Idea box. Lists come from the server, so that no connection is said, not shown as an empty box.
+    async listIdeaHeadings() {
+      return (await fs.getDocsFromServer(all('ideaHeadings'))).docs.map(d => ({ id: d.id, ...d.data() }));
+    },
+    async listIdeas() {
+      return (await fs.getDocsFromServer(all('ideas'))).docs.map(d => ({ id: d.id, ...d.data(), created: date(d.data().created) }));
+    },
+    async addIdeaHeading({ series, book }) {
+      const ref = fs.doc(all('ideaHeadings'));
+      await fs.setDoc(ref, { series, book, createdAt: fs.serverTimestamp() });
+      return ref.id;
+    },
+    renameIdeaHeading: (id, { series, book }) => fs.updateDoc(at('ideaHeadings', id), { series, book }),
+    removeIdeaHeading: id => fs.deleteDoc(at('ideaHeadings', id)),
+    newIdeaId: () => fs.doc(all('ideas')).id,
+    async addIdea(id, { heading, text, by }) {
+      const ref = at('ideas', id);
+      try {
+        await fs.setDoc(ref, { heading, text, by, created: fs.serverTimestamp(), done: false });
+      } catch (error) {
+        // As with comments: a second save of an idea that already arrived is refused; that is success.
+        if (!denied(error)) throw error;
+        const existing = (await fs.getDoc(ref).catch(() => null))?.data();
+        if (existing?.text !== text || existing.heading !== heading) throw error;
+      }
+    },
+    editIdea: (id, text) => fs.updateDoc(at('ideas', id), { text }),
+    setIdeaDone: (id, done) => fs.updateDoc(at('ideas', id), { done }),
+    deleteIdea: id => fs.deleteDoc(at('ideas', id)),
+    // Only one key is live at a time.
+    async makeIdeaKey(code) {
+      const live = (await fs.getDocsFromServer(all('ideaKeys'))).docs.filter(d => !d.data().cancelled);
+      const batch = fs.writeBatch(db);
+      live.forEach(d => batch.update(d.ref, { cancelled: true }));
+      batch.set(at('ideaKeys', code), { createdAt: fs.serverTimestamp(), cancelled: false });
+      await batch.commit();
+    },
+    async cancelIdeaKeys() {
+      const live = (await fs.getDocsFromServer(all('ideaKeys'))).docs.filter(d => !d.data().cancelled);
+      const batch = fs.writeBatch(db);
+      live.forEach(d => batch.update(d.ref, { cancelled: true }));
+      await batch.commit();
+    },
+    async hasIdeaKey() {
+      return (await fs.getDocsFromServer(all('ideaKeys'))).docs.some(d => !d.data().cancelled);
+    },
   };
 }

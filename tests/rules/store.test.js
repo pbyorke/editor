@@ -321,3 +321,46 @@ test('corrections that changed since they were seen are not put out', async () =
   await manager.putChapter('my-book', 'My Book', 'ch-01', chapter, 'x', null, { draftVersion: 1 });
   assert.equal(await manager.getSource('my-book', 'ch-01'), 'x');
 });
+
+const someIdea = (over = {}) => ({ heading: 'app', text: 'A dog', by: 'Pat', ...over });
+
+test('an idea is added, listed, changed, ticked and deleted, and so is a heading', async () => {
+  const heading = await manager.addIdeaHeading({ series: 'S', book: '' });
+  await manager.renameIdeaHeading(heading, { series: 'S', book: 'Renamed' });
+  assert.deepEqual((await manager.listIdeaHeadings()).map(h => [h.id, h.series, h.book]), [[heading, 'S', 'Renamed']]);
+  const id = manager.newIdeaId();
+  await manager.addIdea(id, someIdea({ heading }));
+  await manager.editIdea(id, 'A cat');
+  await manager.setIdeaDone(id, true);
+  const [idea] = await manager.listIdeas();
+  assert.deepEqual([idea.id, idea.heading, idea.text, idea.by, idea.done], [id, heading, 'A cat', 'Pat', true]);
+  assert.ok(idea.created instanceof Date);
+  await manager.deleteIdea(id);
+  await manager.removeIdeaHeading(heading);
+  assert.deepEqual([await manager.listIdeas(), await manager.listIdeaHeadings()], [[], []]);
+});
+test('adding the same idea twice makes one', async () => {
+  const id = manager.newIdeaId();
+  await manager.addIdea(id, someIdea());
+  await manager.addIdea(id, someIdea());
+  assert.equal((await manager.listIdeas()).length, 1);
+});
+test('a different idea under a used id is refused', async () => {
+  const id = manager.newIdeaId();
+  await manager.addIdea(id, someIdea());
+  await assert.rejects(manager.addIdea(id, someIdea({ text: 'Another' })));
+});
+test('making a key cancels the one before, and it can be cancelled', async () => {
+  const [one, two] = ['K', 'L'].map(c => c.repeat(22));
+  const live = async () => (await manager.hasIdeaKey());
+  assert.equal(await live(), false);
+  await manager.makeIdeaKey(one);
+  await manager.makeIdeaKey(two);
+  await env.withSecurityRulesDisabled(async context => {
+    const read = async c => (await fs.getDoc(fs.doc(context.firestore(), 'ideaKeys', c))).data().cancelled;
+    assert.deepEqual([await read(one), await read(two)], [true, false]);
+  });
+  assert.equal(await live(), true);
+  await manager.cancelIdeaKeys();
+  assert.equal(await live(), false);
+});
