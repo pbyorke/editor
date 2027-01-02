@@ -519,7 +519,7 @@ async function showManager(user) {
   backupBox.replaceChildren(
     h('h2', {}, 'Backup'),
     h('div', { class: 'panel stack' },
-      h('p', {}, 'One .zip file with every book, every round and every comment. Nothing else keeps a copy, so download it now and then, and before removing anything. Drawings and reviewers’ links are not in it.'),
+      h('p', {}, 'One .zip file with every book, every round, every comment and the idea box. Nothing else keeps a copy, so download it now and then, and before removing anything. Drawings and reviewers’ links are not in it.'),
       h('div', {}, button('Download everything', act(async () => {
         const files = await everything(deps());
         if (!files.length) return report('There is nothing to download yet.');

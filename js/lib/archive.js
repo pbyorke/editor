@@ -1,4 +1,5 @@
 // Turns the rounds kept in the database into files to download.
+import { ideasFile } from './ideas.js';
 import { buildDownload, stripComments } from './comment-file.js';
 import { formatStamp } from './dates.js';
 
@@ -72,5 +73,7 @@ export async function everything({ store }) {
     }));
     files.push(...found.flat(2).map(f => ({ ...f, name: `${folderFor(book)}/${f.name}` })));
   }
+  const [headings, ideas] = await Promise.all([store.listIdeaHeadings(), store.listIdeas()]);
+  if (ideas.length) files.push({ name: 'Ideas.md', text: ideasFile(headings, ideas) });
   return files;
 }

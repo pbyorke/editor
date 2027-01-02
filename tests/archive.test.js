@@ -2,15 +2,18 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { listRounds, roundFiles, cleanBook, epubChapters, everything, NOT_KEPT } from '../js/lib/archive.js';
 import { stripComments } from '../js/lib/comment-file.js';
+import { ideasFile } from '../js/lib/ideas.js';
 
 const text = '# One\n\nSome words here.\n';
 const say = (over = {}) => ({ id: 'c1', round: 1, parent: null, position: 11, editorId: 'e', name: 'Ann', body: 'Too short?', created: new Date(2026, 11, 3, 14, 10), deleted: false, ...over });
 
 /** books: { id, title, chapters: [{ id, number, fileName, round, withdrawn, source, rounds, comments }] } */
-function shop(books) {
+function shop(books, box = { headings: [], ideas: [] }) {
   const book = id => books.find(b => b.id === id);
   const chapter = (b, c) => book(b).chapters.find(x => x.id === c);
   return {
+    async listIdeaHeadings() { return box.headings; },
+    async listIdeas() { return box.ideas; },
     async listBooks() { return books.map(({ id, title }) => ({ id, title })); },
     // As if from the browser's cache: only the IDs, numbers and state can be relied on.
     async listChapters(b, { all = false } = {}) {
@@ -113,4 +116,15 @@ test('an EPUB takes each chapter out, in number order, with its drawing', async 
     { number: 1, title: 'One', source: text, pending: 1, drawing },
     { number: 2, title: 'Two', source: '# Two\n', pending: 0, drawing: null },
   ]);
+});
+
+test('Download everything includes the idea box', async () => {
+  const headings = [{ id: 'h', series: 'S', book: '' }];
+  const ideas = [{ id: 'i', heading: 'h', text: 'A dog', by: 'Pat', created: new Date(2027, 0, 2), done: true }];
+  assert.deepEqual(await everything({ store: shop([], { headings, ideas }) }), [{ name: 'Ideas.md', text: ideasFile(headings, ideas) }]);
+  assert.deepEqual(await everything({ store: shop([]) }), []);
+});
+test('Download everything fails whole when the idea box cannot be read', async () => {
+  const store = { ...shop([]), listIdeas: async () => { throw new Error('offline'); } };
+  await assert.rejects(everything({ store }), /offline/);
 });
